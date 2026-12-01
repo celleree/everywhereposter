@@ -31,7 +31,7 @@ export class IntegrationRepository {
         select: { totalChannels: true },
       });
       if (!plan) return write(tx);
-      const enabled = { organizationId: org, disabled: false, deletedAt: null };
+      const enabled: Prisma.IntegrationWhereInput = { organizationId: org, disabled: false, deletedAt: null };
       const previous = await tx.integration.count({ where: enabled });
       const result = await write(tx);
       if (await tx.integration.count({ where: enabled }) > Math.max(previous, plan.totalChannels)) {
