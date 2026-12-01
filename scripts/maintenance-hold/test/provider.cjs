@@ -5,6 +5,7 @@ let counts = {alpha: 0, beta: 0, gamma: 0};
 const wait = () => new Promise(resolve => setTimeout(resolve, 100));
 let slowPending = false;
 http.createServer(async (req, res) => {
+  if (req.url === '/api/posts') { res.end('synthetic upstream'); return; }
   if (req.url === '/slow-status') { res.end(slowPending ? 'GET /slow pending' : 'idle'); return; }
   if (req.url === '/slow') {
     slowPending = true;

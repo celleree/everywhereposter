@@ -85,7 +85,8 @@ def make(role, image, mem, options, env, args):
     assert row['Image'] == image and not row['HostConfig']['Privileged'] and not row['HostConfig']['PortBindings']
     assert row['HostConfig']['NetworkMode']==net and len(row['NetworkSettings']['Networks'])==1
     assert all(m['Type'] != 'bind' or (((Path(m['Source']).is_relative_to(here.parent) or Path(m['Source']).is_relative_to(attempt)) and
-           (not m['RW'] or (m['Source']==str(control) and role in ('prior','candidate','interrupted'))))) for m in row['Mounts'])
+           (not m['RW'] or (((m['Source']==str(control) and role in ('prior','candidate','interrupted')) or
+            (m['Source']==str(attempt/'stale-control') and role=='stale')))))) for m in row['Mounts'])
     d('container','start',rid)
     networks=inspect(role)['NetworkSettings']['Networks']
     assert len(networks)==1 and next(iter(networks.values()))['NetworkID']==net
@@ -181,7 +182,13 @@ def run():
                    '--mount',f'type=bind,src={control},dst=/maintenance']
     (control/'format').write_bytes(import_module('hold').FORMAT)
     def start_worker(role, image):
-        make(role,image,'1700m',worker_opts,appenv,['--experimental-require-module','/lab/worker.cjs'])
+        options = worker_opts.copy()
+        if role == 'stale':
+            stale = attempt/'stale-control'
+            stale.mkdir()
+            (stale/'open').write_text('abandoned-before-start\n')
+            options[-1] = f'type=bind,src={stale},dst=/maintenance'
+        make(role,image,'1700m',options,appenv,['--experimental-require-module','/lab/worker.cjs'])
 
     def event(role, kind):
         for line in logs(role).splitlines():
@@ -192,7 +199,7 @@ def run():
 
     def arm(role):
         entry = event(role,'READY_HELD')
-        assert entry['queues'] == 32 and not (control/'active').exists()
+        assert entry['queues'] == 32 and (control/'active').exists()
         temp = control/'permit.new'
         temp.write_text(entry['epoch']+'\n')
         temp.replace(control/'open')
@@ -201,7 +208,7 @@ def run():
     # Expose two synthetic ingress routes analogous to the public and direct listeners.
     config = attempt/'nginx.conf'
     config.write_text('worker_processes 1; worker_shutdown_timeout 0; error_log /var/log/maintenance-nginx.log notice; events {} http {server {listen 8080; listen 8081; include /notice.conf; '
-                      'location = /slow {proxy_pass http://provider:8000;} location / {return 200 "synthetic upstream";}}}')
+                      'location = /slow {proxy_pass http://provider:8000;} location / {proxy_pass http://provider:8000;}}}')
     config.chmod(0o644)
     make('gateway',nginx,'96m',['--entrypoint','nginx',*mount(config,'/nginx.conf'),*mount(here.parent/'drain-gateway.sh','/drain-gateway.sh'),
          *mount(here.parent/'notice.conf','/notice.conf'),*mount(control,'/maintenance')],{},
@@ -217,8 +224,15 @@ def run():
         execute('driver','node','-e',js,'held' if held else 'open')
 
     edge(True)
+    start_worker('stale',app)
+    until('stale cold-start refusal',lambda:not inspect('stale')['State']['Running'])
+    assert inspect('stale')['State']['ExitCode']!=0 and 'Unexpected preexisting permit' in logs('stale')
     start_worker('prior',app)
     until('prior ready held', lambda:event('prior','READY_HELD'),240)
+    (control/'open').write_text('stale-epoch\n')
+    edge(True)
+    assert not event('prior','POLLING')
+    request_hold(control)
     arm('prior')
     edge(False)
     sql("""UPDATE "Post" SET "publishDate"=now()+interval '50 seconds' WHERE id='beta' """)
@@ -291,11 +305,13 @@ def run():
     workflow('start','gamma')
     until('provider accepted gamma',lambda:logs('provider').endswith('received gamma 1'))
     d('container','kill',roles['candidate'])
-    request_hold(control)
+    assert (control/'open').exists()
+    edge(True)  # Kernel closed the worker socket, with the old live permit still present.
     start_worker('interrupted',candidate)
     until('interrupted cold-start refusal',lambda:not inspect('interrupted')['State']['Running'],125)
     assert inspect('interrupted')['State']['ExitCode']!=0 and 'Unsettled previous worker' in logs('interrupted')
     edge(True)
+    request_hold(control)
     assert logs('provider').splitlines()[-1]=='received gamma 1' and 'gamma|PUBLISHED|mock-gamma' not in db_rows()
     assert (control/'active').exists() and not workflow('history','gamma')['completed']
     mark('Crash after provider accepted gamma: unresolved claim retained, cold worker refused, no resend')

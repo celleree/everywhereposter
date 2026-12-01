@@ -6,9 +6,10 @@ const {createHash} = require('node:crypto');
 // and hashes in memory for this bounded release session. A lost process leaves
 // the durable active claim in place, requiring independent reconciliation.
 class Deliveries {
-  constructor(converter, requestReview) {
+  constructor(converter, requestReview, reservePost) {
     this.requestReview = requestReview;
     this.converter = converter;
+    this.reservePost = reservePost;
     this.records = new Map();
   }
 
@@ -33,6 +34,13 @@ class Deliveries {
       const posts = input.args?.[activityType === 'postSocial' ? 1 : 3];
       if (!Array.isArray(posts) || posts.length !== 1 || typeof posts[0]?.id !== 'string') return this.park();
       record.postId = posts[0].id;
+      // The workflow may schedule postSocial again with a *new* activity ID if
+      // saving a previous success failed. Reserve the local destination row first.
+      try {
+        if (!this.reservePost(record.postId)) return this.park();
+      } catch {
+        return this.park();
+      }
       this.records.set(key, record);
       try {
         const result = await next(input);

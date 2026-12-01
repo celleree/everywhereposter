@@ -9,7 +9,7 @@ const info = {activityType: 'postSocial', activityId: '2', attempt: 1,
 
 test('an ambiguous response and a repeat cannot cause a second provider call', async () => {
   let calls = 0, reviews = 0;
-  const deliveries = new Deliveries(converter, () => reviews++);
+  const deliveries = new Deliveries(converter, () => reviews++, () => true);
   const {execute} = deliveries.interceptor({info}).inbound;
   const lost = execute(input, async () => { calls++; throw Error('connection lost'); });
   const repeated = execute(input, async () => { calls++; });
@@ -21,7 +21,7 @@ test('an ambiguous response and a repeat cannot cause a second provider call', a
 });
 
 test('a returned provider ID requires a matching result in the same run and attempt', async () => {
-  const deliveries = new Deliveries(converter, assert.fail);
+  const deliveries = new Deliveries(converter, assert.fail, () => true);
   const result = [{postId: 'fixture-result'}];
   await deliveries.interceptor({info}).inbound.execute(input, async () => result);
   const completion = {scheduledEventId: 3, result: {payloads: [converter.toPayload(result)]}};
@@ -45,4 +45,19 @@ test('a returned provider ID requires a matching result in the same run and atte
   await assert.rejects(deliveries.verify(client));
   events.pop();
   await assert.rejects(deliveries.verify(client));
+});
+
+test('a new activity ID after provider success and a failed local update cannot send again', async () => {
+  const reserved = new Set();
+  const reserve = id => { if (reserved.has(id)) return false; reserved.add(id); return true; };
+  let calls = 0, reviews = 0;
+  const send = async () => { calls++; return [{postId: 'provider-id'}]; };
+  const prior = new Deliveries(converter, assert.fail, reserve);
+  await prior.interceptor({info}).inbound.execute(input, send);
+  // No updatePost completion. The legacy workflow schedules another activity for the same row.
+  const replacement = new Deliveries(converter, () => reviews++, reserve);
+  const repeated = replacement.interceptor({info: {...info, activityId: '9'}}).inbound.execute(input, send);
+  assert.equal(await Promise.race([repeated, Promise.resolve('parked')]), 'parked');
+  assert.equal(calls, 1);
+  assert.equal(reviews, 1);
 });

@@ -3,7 +3,8 @@
 // Run as the sole orchestrator in the pinned app image, from /app/apps/orchestrator.
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const http = require('node:http');
+const { createHash, randomUUID } = require('node:crypto');
 const { createRequire } = require('node:module');
 const {performance} = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -24,8 +25,8 @@ function permit() {
   catch (err) { if (err.code === 'ENOENT') return false; throw err; }
 }
 
-function claim() {
-  const fd = fs.openSync(file('active'), 'wx', 0o600);
+function claim(name) {
+  const fd = fs.openSync(file(name), 'wx', 0o600);
   try { fs.writeFileSync(fd, epoch + '\n'); fs.fsyncSync(fd); }
   finally { fs.closeSync(fd); }
   flushDirectory();
@@ -33,6 +34,8 @@ function claim() {
 
 async function main() {
   if (fs.existsSync(file('active'))) throw Error('Unsettled previous worker; reconcile before opening');
+  claim('active');
+  if (fs.existsSync(file('open'))) throw Error('Unexpected preexisting permit; held');
   delete process.env.RUN_CRON; // The companion owns only the worker role.
   const { NestFactory } = appRequire('@nestjs/core');
   const { Runtime } = appRequire('@temporalio/worker');
@@ -45,7 +48,9 @@ async function main() {
   const { AppModule } = appRequire('/app/apps/orchestrator/dist/apps/orchestrator/src/app.module.js');
   const app = await NestFactory.create(AppModule);
   let stopRequested = false;
+  let admitting = false;
   const closeAdmission = () => {
+    admitting = false;
     stopRequested = true;
     if (permit()) {
       fs.unlinkSync(file('open'));
@@ -55,6 +60,15 @@ async function main() {
   const deliveries = new Deliveries(appRequire('@temporalio/common').defaultPayloadConverter, () => {
     report('RECONCILIATION_REQUIRED');
     closeAdmission();
+  }, postId => {
+    const key = createHash('sha256').update(postId).digest('hex');
+    try {
+      claim('post-' + key);
+      return true;
+    } catch (error) {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    }
   });
   const options = app.get(TEMPORAL_MODULE_OPTIONS);
   const defs = options.workers;
@@ -73,10 +87,21 @@ async function main() {
   const manager = app.get(TemporalWorkerManagerService);
   const workers = defs.map(def => manager.getWorker(def.taskQueue));
   if (workers.some(w => !w || w.getState() !== 'INITIALIZED')) throw Error('Worker unexpectedly active');
+  // Every HTTP admission also checks this process. Linux closes its Unix socket
+  // when the worker dies, even if the host permit survives.
+  const socket = file('admission.sock');
+  const admission = http.createServer((request, response) => {
+    let open = false;
+    try { open = admitting && !stopRequested && permit(); } catch { /* default held */ }
+    response.writeHead(request.url === '/ready' && open ? 204 : 403).end();
+  });
+  await new Promise((resolve, reject) => {
+    admission.once('error', reject);
+    admission.listen(socket, resolve);
+  });
+  fs.chmodSync(socket, 0o666); // Nginx can query status. The socket has no mutation endpoint.
   report('READY_HELD', {queues: workers.length});
   while (!permit()) await delay(100);
-  // A crash leaves this durable claim, including a crash before completion was recorded.
-  claim();
   const runs = [];
   let failure = false;
   const stop = () => {
@@ -84,6 +109,7 @@ async function main() {
   };
   if (permit()) {
     for (const worker of workers) runs.push(worker.run().catch(() => { failure = true; stop(); closeAdmission(); }));
+    admitting = !failure && permit();
     report('POLLING', {queues: runs.length});
   }
   try {
@@ -91,6 +117,7 @@ async function main() {
   } catch {
     failure = true;
   }
+  admitting = false;
   const mainIndex = defs.findIndex(def => def.taskQueue === 'main');
   report('DRAINING');
   for (const [index, worker] of workers.entries()) {
@@ -121,6 +148,7 @@ async function main() {
   }
   if (failure || workers.some(w => runs.length && w.getState() !== 'STOPPED')) throw Error('Unclean worker shutdown');
   report('POLLING_STOPPED', {queues: runs.length});
+  await new Promise((resolve, reject) => admission.close(err => err ? reject(err) : resolve()));
   await app.close();
   if (fs.existsSync(file('open')) || fs.readFileSync(file('active'), 'utf8') !== epoch + '\n') {
     throw Error('Admission or claim changed while draining');
