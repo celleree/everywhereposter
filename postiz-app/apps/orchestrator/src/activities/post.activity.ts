@@ -11,10 +11,15 @@ import {
   NotificationService,
   NotificationType,
 } from '@gitroom/nestjs-libraries/database/prisma/notifications/notification.service';
-import { Integration, Post, State } from '@prisma/client';
+import type { Integration, Post, State } from '@prisma/client';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
-import { AuthTokenDetails } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
+import { BadBody } from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import {
+  isXPostAllowanceEnabled,
+  xPostAllowanceContext,
+} from '@gitroom/nestjs-libraries/integrations/x-post-allowance';
+import type { AuthTokenDetails, SocialProvider } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
@@ -146,32 +151,45 @@ export class PostActivity {
       posts
     );
 
-    return getIntegration.comment(
-      integration.internalId,
-      postId,
-      lastPostId,
-      integration.token,
-      await Promise.all(
-        (newPosts || []).map(async (p) => ({
-          id: p.id,
-          message: stripHtmlValidation(
-            getIntegration.editor,
-            p.content,
-            true,
-            false,
-            !/<\/?[a-z][\s\S]*>/i.test(p.content),
-            getIntegration.mentionFormat
-          ),
-          settings: JSON.parse(p.settings || '{}'),
-          media: await this._postService.updateMedia(
-            p.id,
-            JSON.parse(p.image || '[]'),
-            getIntegration?.convertToJPEG ? getIntegration.identifier : false
-          ),
-        }))
+    const preparedPosts = await Promise.all((newPosts || []).map(async (p) => ({
+      id: p.id,
+      message: this.publishText(getIntegration, p.content),
+      settings: JSON.parse(p.settings || '{}'),
+      media: await this._postService.updateMedia(
+        p.id, JSON.parse(p.image || '[]'),
+        getIntegration?.convertToJPEG ? getIntegration.identifier : false
       ),
-      integration
+    })));
+    const operation = () => getIntegration.comment(
+      integration.internalId, postId, lastPostId, integration.token, preparedPosts, integration
     );
+    return integration.providerIdentifier === 'x' && isXPostAllowanceEnabled()
+      ? xPostAllowanceContext.run(activityInfo().workflowExecution.workflowId, operation)
+      : operation();
+  }
+
+  private publishText(provider: SocialProvider, content: string) {
+    return stripHtmlValidation(
+      provider.editor, content, true, false, !/<\/?[a-z][\s\S]*>/i.test(content), provider.mentionFormat
+    );
+  }
+
+  private async reserveXThread(integration: Integration, first: Post, provider: SocialProvider, group: string) {
+    const allowance = this._integrationManager.xPostAllowance;
+    if (!allowance) throw new BadBody('x', '{}', '{}', 'X posting allowance is unavailable. Please try again later.');
+    const original = await this._postService.getPostsRecursively(first.id, false, integration.organizationId);
+    if (!original.length || original.some((part) => part.integrationId !== integration.id)) {
+      throw new BadBody('x', '{}', '{}', 'This X publication changed. Check the scheduled post before trying again.');
+    }
+    const normalized = await this._postService.updateTags(integration.organizationId, [first, ...original.slice(1)]);
+    // Internal post-link substitutions can resolve to URLs after the root publishes.
+    const parts = normalized.map((part, index) => ({
+      id: part.id,
+      text: /\(post:[\w-]+\)/.test((index ? original[index] : first).content)
+        ? '(post:resolved-later)'
+        : this.publishText(provider, part.content),
+    }));
+    await allowance.reserve(integration.organizationId, integration.id, group, parts);
   }
 
   @ActivityMethod()
@@ -185,17 +203,13 @@ export class PostActivity {
       posts
     );
 
+    const workflowId = activityInfo().workflowExecution.workflowId;
+    const meter = integration.providerIdentifier === 'x' && isXPostAllowanceEnabled();
+    if (meter) await this.reserveXThread(integration, posts[0], getIntegration, workflowId);
     const preparedPosts = await Promise.all(
         (newPosts || []).map(async (p) => ({
           id: p.id,
-          message: stripHtmlValidation(
-            getIntegration.editor,
-            p.content,
-            true,
-            false,
-            !/<\/?[a-z][\s\S]*>/i.test(p.content),
-            getIntegration.mentionFormat
-          ),
+          message: this.publishText(getIntegration, p.content),
           settings: JSON.parse(p.settings || '{}'),
           media: await this._postService.updateMedia(
             p.id,
@@ -204,10 +218,10 @@ export class PostActivity {
           ),
         }))
       );
+    const operation = () => getIntegration.post(integration.internalId, integration.token, preparedPosts, integration);
     const postNow = await this._postService.runSubmissionProvider(
-      integration.organizationId, posts[0].id, integration.id,
-      activityInfo().workflowExecution.workflowId,
-      () => getIntegration.post(integration.internalId, integration.token, preparedPosts, integration)
+      integration.organizationId, posts[0].id, integration.id, workflowId,
+      () => meter ? xPostAllowanceContext.run(workflowId, operation) : operation()
     );
 
     await this._temporalService.client
@@ -258,7 +272,13 @@ export class PostActivity {
 
   @ActivityMethod()
   async changeState(id: string, state: State, err?: any, body?: any) {
-    return this._postService.changeState(id, state, err, body);
+    const changed = await this._postService.changeState(id, state, err, body);
+    if (state === 'ERROR' && changed?.integration?.providerIdentifier === 'x' && isXPostAllowanceEnabled()) {
+      await this._integrationManager.xPostAllowance?.releaseUnsent(
+        changed.organizationId, changed.integrationId, activityInfo().workflowExecution.workflowId
+      );
+    }
+    return changed;
   }
 
   @ActivityMethod()

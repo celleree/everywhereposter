@@ -1,5 +1,10 @@
 import { TweetV2, TwitterApi } from 'twitter-api-v2';
 import {
+  isXPostAllowanceEnabled,
+  XPostAllowance,
+  xPostAllowanceContext,
+} from '../x-post-allowance';
+import {
   AnalyticsData,
   AuthTokenDetails,
   PublishedDeleteResponse,
@@ -15,7 +20,7 @@ import {
   SocialAbstract,
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
 import { Plug } from '@gitroom/helpers/decorators/plug.decorator';
-import { Integration } from '@prisma/client';
+import type { Integration } from '@prisma/client';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { PostPlug } from '@gitroom/helpers/decorators/post.plug';
 import dayjs from 'dayjs';
@@ -28,6 +33,27 @@ import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorato
   'X can have maximum 4 pictures, or maximum one video, it can also be without attachments'
 )
 export class XProvider extends SocialAbstract implements SocialProvider {
+  constructor(private readonly allowance?: XPostAllowance) {
+    super();
+  }
+
+  private async withPostCreate<T>(
+    integration: Integration | undefined,
+    part: { id: string; message: string },
+    operation: () => Promise<T>
+  ): Promise<T> {
+    if (!isXPostAllowanceEnabled()) return operation();
+    if (!this.allowance || !integration) {
+      throw new BadBody('x', '{}', '{}', 'X posting allowance is unavailable. Please try again later.');
+    }
+
+    const run = xPostAllowanceContext.getStore();
+    const group = run || `standalone:${part.id}`;
+    const entry = { id: part.id, text: part.message };
+    await this.allowance.claim(integration.organizationId, integration.id, group, entry, !run);
+    return operation();
+  }
+
   identifier = 'x';
   name = 'X';
   isBetweenSteps = false;
@@ -223,10 +249,10 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     ) {
       await timer(2000);
 
-      await client.v2.tweet({
-        text: stripHtmlValidation('normal', fields.post, true),
-        reply: { in_reply_to_tweet_id: id },
-      });
+      const message = stripHtmlValidation('normal', fields.post, true);
+      await this.withPostCreate(integration, { id: `plug:${id}`, message }, () =>
+        client.v2.tweet({ text: message, reply: { in_reply_to_tweet_id: id } })
+      );
       return true;
     }
 
@@ -371,7 +397,8 @@ export class XProvider extends SocialAbstract implements SocialProvider {
         | 'verified';
       made_with_ai?: boolean;
       paid_partnership?: boolean;
-    }>[]
+    }>[],
+    integration?: Integration
   ): Promise<PostResponse[]> {
     const client = await this.getClient(accessToken);
     const {
@@ -403,7 +430,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     const media_ids = (uploadAll[firstPost.id] || []).filter((f) => f);
 
     // @ts-ignore
-    const { data }: { data: { id: string } } = await this.runInConcurrent(
+    const { data }: { data: { id: string } } = await this.withPostCreate(integration, firstPost, () => this.runInConcurrent(
       async () =>
         // @ts-ignore
         client.v2.tweet({
@@ -425,7 +452,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
           made_with_ai: !!firstPost?.settings?.made_with_ai,
           paid_partnership: !!firstPost?.settings?.paid_partnership,
         })
-    );
+    ));
 
     return [
       {
@@ -469,7 +496,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
     const replyToId = lastCommentId || postId;
 
     // @ts-ignore
-    const { data }: { data: { id: string } } = await this.runInConcurrent(
+    const { data }: { data: { id: string } } = await this.withPostCreate(integration, commentPost, () => this.runInConcurrent(
       async () =>
         // @ts-ignore
         client.v2.tweet({
@@ -479,7 +506,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
           made_with_ai: !!commentPost?.settings?.made_with_ai,
           paid_partnership: !!commentPost?.settings?.paid_partnership,
         })
-    );
+    ));
 
     return [
       {
@@ -500,7 +527,8 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       thread_finisher: string;
       made_with_ai?: boolean;
       paid_partnership?: boolean;
-    }>[]
+    }>[],
+    integration?: Integration
   ): Promise<PostResponse[]> {
     const client = await this.getClient(accessToken);
     const [firstPost] = postDetails;
@@ -535,8 +563,9 @@ export class XProvider extends SocialAbstract implements SocialProvider {
       })
     );
 
-    const response = await this.runInConcurrent(async () =>
-      (client.v2 as any).tweet({
+    const response = await this.withPostCreate(integration,
+      { id: `edit:${releaseId}:${firstPost.id}`, message: firstPost.message },
+      () => this.runInConcurrent(async () => (client.v2 as any).tweet({
         text: firstPost.message,
         edit_options: {
           previous_post_id: releaseId,
@@ -548,7 +577,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
           ? { paid_partnership: true }
           : {}),
       })
-    );
+    ));
 
     const updatedPostId = response?.data?.id;
 
