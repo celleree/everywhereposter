@@ -1,5 +1,5 @@
 import { StripeService } from '@gitroom/nestjs-libraries/services/stripe.service';
-import { channelAllowance, pricing, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { channelAllowance, planDetails, pricing, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 
 jest.mock('@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service', () => ({ SubscriptionService: class {} }));
 jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.service', () => ({ OrganizationService: class {} }));
@@ -22,18 +22,23 @@ jest.mock('stripe', () => ({ __esModule: true, default: jest.fn(() => ({
   checkout: { sessions: { create: (...args: any[]) => mockCheckout(...args), list: (...args: any[]) => mockSessions(...args),
     retrieve: (...args: any[]) => mockRetrieve(...args), expire: (...args: any[]) => mockExpire(...args) } },
 })) }));
-const validPrice = (period = 'MONTHLY') => ({
-  id: 'price_approved', active: true, currency: 'usd', type: 'recurring', billing_scheme: 'per_unit',
-  unit_amount: period === 'MONTHLY' ? 900 : 9000,
-  recurring: { interval: period === 'MONTHLY' ? 'month' : 'year', interval_count: 1 },
-  lookup_key: period === 'MONTHLY' ? 'everywhereposter_launch_v1_monthly' : 'everywhereposter_launch_v1_yearly',
-  metadata: { plan_version: 'LAUNCH_V1' },
-});
-const harness = (tier?: string) => {
+const offers = [
+  ['LAUNCH_STANDARD', 27, 5], ['LAUNCH_TEAM', 37, 10], ['LAUNCH_PRO', 46, 30], ['LAUNCH_ULTIMATE', 94, 100],
+] as const;
+const validPrice = (period = 'MONTHLY', offer: string | null = 'LAUNCH_STANDARD') => {
+  const version = offer ? 'v2_' + offer.slice(7).toLowerCase() : 'v1';
+  const lookup_key = 'everywhereposter_launch_' + version + '_' + period.toLowerCase();
+  const monthly = offer ? offers.find(([key]) => key === offer)![1] : 9;
+  return { id: 'price_' + lookup_key, active: true, currency: 'usd', type: 'recurring', billing_scheme: 'per_unit',
+    unit_amount: monthly * (period === 'MONTHLY' ? 100 : 1000),
+    transform_quantity: null, recurring: { interval: period === 'MONTHLY' ? 'month' : 'year', interval_count: 1, usage_type: 'licensed' },
+    lookup_key, metadata: { plan_version: offer ? 'LAUNCH_V2' : 'LAUNCH_V1' } };
+};
+const harness = (tier?: string, totalChannels = 0) => {
   // A small service-port fake; real row locks, constraints and CAS are covered
   // separately by stripe.launch-checkout.integration.spec.ts on PostgreSQL.
   const attempts: any[] = [];
-  const subscription = { getSubscription: jest.fn().mockResolvedValue(tier ? { subscriptionTier: tier } : null),
+  const subscription = { getSubscription: jest.fn().mockResolvedValue(tier ? { subscriptionTier: tier, totalChannels } : null),
     createOrUpdateSubscription: jest.fn(), reconcileLaunchSubscription: jest.fn(),
     getLaunchCustomer: jest.fn().mockResolvedValue({ paymentId: 'cus_fixture', allowTrial: true }),
     claimLaunchCheckout: jest.fn(async (organizationId, customerId, proposal, token) => {
@@ -77,7 +82,7 @@ beforeEach(() => {
   mockCheckout.mockImplementation(async params => {
     const id = `cs_fixture_${sessions.size + 1}`;
     const session = { ...params, id, status: 'open', subscription: null, after_expiration: null,
-      line_items: { data: [{ price: validPrice(params.subscription_data.metadata.period), quantity: 1 }], has_more: false },
+      line_items: { data: [{ price: validPrice(params.subscription_data.metadata.period, params.subscription_data.metadata.launchOffer ?? null), quantity: 1 }], has_more: false },
       url: `https://checkout.stripe.com/c/pay/${id}`, client_secret: `${id}_secret` };
     sessions.set(id, session);
     return { ...session };
@@ -94,7 +99,8 @@ it('represents the approved versioned plan without granting bundled AI or alteri
     team_members: false, prepaid_ai: true, ai: false, public_api: false, webhooks: 0, autoPost: false });
   expect(channelAllowance({ subscriptionTier: 'LAUNCH_V1', totalChannels: 0 })).toBe(Infinity);
   expect(channelAllowance({ subscriptionTier: 'PRO', totalChannels: 37 })).toBe(37);
-  expect(purchasePlans().map(([key]) => key)).toEqual(['LAUNCH_V1']);
+  expect(purchasePlans().map(([key]) => key)).toEqual(offers.map(([key]) => key));
+  expect(purchasePlans('LAUNCH_V1', 0).map(([key]) => key)).toEqual(['LAUNCH_V1']);
   expect(purchasePlans('PRO').map(([key]) => key)).toEqual(['STANDARD', 'TEAM', 'PRO', 'ULTIMATE']);
   expect(pricing.STANDARD.month_price).toBe(29);
 });
@@ -107,17 +113,52 @@ it.each(['embedded', 'subscribe', 'prorate'])('rejects forged legacy %s before a
   expect(mockPrices).not.toHaveBeenCalled(); expect(mockProducts).not.toHaveBeenCalled(); expect(mockCheckout).not.toHaveBeenCalled();
 });
 
+it.each(offers)('quotes and checks out %s at both approved prices', async (offer, monthly, channels) => {
+  expect(purchasePlans('LAUNCH_V1', channels)).toEqual([[offer, planDetails(offer)]]);
+  expect(planDetails(offer)).toMatchObject({ month_price: monthly, year_price: monthly * 10, channel: channels,
+    unlimited_channels: false, prepaid_ai: true, team_members: false });
+  for (const period of ['MONTHLY', 'YEARLY'] as const) {
+    sessions.clear();
+    const { service } = harness();
+    const price = validPrice(period, offer);
+    mockPrices.mockResolvedValue({ data: [price] });
+    await service.subscribe('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: offer, period } as any, true);
+    expect(mockPrices).toHaveBeenLastCalledWith({ active: true, lookup_keys: [price.lookup_key], limit: 2 }, expect.anything());
+    expect(mockCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ line_items: [{ price: price.id, quantity: 1 }],
+      subscription_data: expect.objectContaining({ metadata: expect.objectContaining({ launchOffer: offer, period }) }) }), expect.anything());
+  }
+});
+
+it('rejects retired or unknown offers for a new customer and protects existing contracts', async () => {
+  for (const [tier, channels, launchOffer] of [[undefined, 0, undefined], [undefined, 0, 'UNKNOWN'],
+      ['LAUNCH_V1', 0, 'LAUNCH_STANDARD'], ['LAUNCH_V1', 10, undefined], ['LAUNCH_V1', 5, 'LAUNCH_TEAM']] as const) {
+    const { service } = harness(tier, channels);
+    await expect(service.subscribe('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period: 'MONTHLY', launchOffer } as any, false)).rejects.toThrow();
+  }
+  expect(mockPrices).not.toHaveBeenCalled();
+  expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+});
+
+it('expires the previous offer before opening an embedded session for a different tier', async () => {
+  const { service, attempts } = harness();
+  await launch(service, 'embedded');
+  mockPrices.mockResolvedValue({ data: [validPrice('MONTHLY', 'LAUNCH_TEAM')] });
+  await service.embedded('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_TEAM', period: 'MONTHLY' } as any, true);
+  expect(mockExpire).toHaveBeenCalledTimes(1);
+  expect(attempts.map(a => a.state)).toEqual(['CLOSED', 'OPEN']);
+});
+
 it.each(['subscribe', 'embedded'].flatMap(method => ['MONTHLY', 'YEARLY'].flatMap(period =>
   [true, false].map(eligible => [method, period, eligible]))))('builds %s %s Checkout (trial eligible=%s)', async (method, period, eligible) => {
   mockPrices.mockResolvedValue({ data: [validPrice(period)] });
   const { service } = harness();
-  await (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period } as any, eligible);
+  await (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period } as any, eligible);
   expect(mockPrices).toHaveBeenCalledWith({ active: true, lookup_keys: [validPrice(period).lookup_key], limit: 2 },
     { timeout: 10000, maxNetworkRetries: 0 });
   expect(mockProducts).not.toHaveBeenCalled(); expect(mockPriceCreate).not.toHaveBeenCalled();
   expect(mockCheckout.mock.calls[0][0]).toMatchObject({ payment_method_collection: 'always', payment_method_types: ['card'],
     allow_promotion_codes: false, subscription_data: { metadata: { billing: 'LAUNCH_V1' } },
-    line_items: [{ price: 'price_approved', quantity: 1 }] });
+    line_items: [{ price: validPrice(period).id, quantity: 1 }] });
   const payload = mockCheckout.mock.calls[0][0];
   if (eligible) expect(payload.subscription_data.trial_period_days).toBe(7);
   else expect(payload.subscription_data).not.toHaveProperty('trial_period_days');
@@ -129,7 +170,7 @@ it.each(['subscribe', 'embedded'].flatMap(method => ['MONTHLY', 'YEARLY'].flatMa
 });
 
 const launch = (service: StripeService, method = 'subscribe', period = 'MONTHLY') =>
-  (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period }, true);
+  (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period }, true);
 
 it.each(['subscribe', 'embedded'])('reuses one verified matching %s session without storing a client secret', async method => {
   const { service, attempts } = harness();
@@ -258,12 +299,14 @@ it.each(['active', 'trialing', 'past_due', 'unpaid', 'incomplete', 'paused'])('b
 
 it('does not silently convert a legacy subscriber to the launch plan', async () => {
   const { service } = harness('PRO');
-  await expect(service.embedded('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period: 'MONTHLY' } as any, false)).rejects.toThrow('explicit migration');
+  await expect(service.embedded('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period: 'MONTHLY' } as any, false)).rejects.toThrow('explicit migration');
   expect(mockPrices).not.toHaveBeenCalled();
 });
 
 it.each([
   [], [validPrice(), validPrice()], [{ ...validPrice(), unit_amount: 901 }],
+  [{ ...validPrice(), recurring: { ...validPrice().recurring, usage_type: 'metered' } }],
+  [{ ...validPrice(), transform_quantity: { divide_by: 10, round: 'down' } }],
   [{ ...validPrice(), currency: 'eur' }], [{ ...validPrice(), metadata: {} }],
   [{ ...validPrice(), recurring: { interval: 'month', interval_count: 2 } }],
   [{ ...validPrice(), lookup_key: 'unversioned' }], [{ ...validPrice(), billing_scheme: 'tiered' }],
@@ -271,7 +314,7 @@ it.each([
   const data = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
   mockPrices.mockResolvedValue({ data });
   const { service } = harness();
-  await expect(service.subscribe('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period: 'MONTHLY' } as any, true)).rejects.toThrow('not configured');
+  await expect(service.subscribe('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period: 'MONTHLY' } as any, true)).rejects.toThrow('not configured');
   expect(mockCheckout).not.toHaveBeenCalled(); expect(mockPriceCreate).not.toHaveBeenCalled();
 });
 
@@ -279,7 +322,7 @@ it.each(['createSubscription', 'updateSubscription'])('validates actual event pr
   const { service, subscription } = harness();
   const checkCard = jest.spyOn(service, 'checkValidCard').mockResolvedValue(true);
   const event = { data: { object: { status: 'active', customer: 'cus_fixture', cancel_at: null,
-    metadata: { uniqueId: 'track', billing: 'LAUNCH_V1', period: 'MONTHLY' }, items: { data: [{ price: validPrice(), quantity: 2 }] } } } };
+    metadata: { uniqueId: 'track', billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period: 'MONTHLY' }, items: { data: [{ price: validPrice(), quantity: 2 }] } } } };
   await expect((service as any)[method](event)).rejects.toThrow('approved launch price');
   expect(checkCard).not.toHaveBeenCalled(); expect(subscription.createOrUpdateSubscription).not.toHaveBeenCalled();
   event.data.object.items.data[0].quantity = 1;
@@ -299,14 +342,25 @@ it.each(['embedded', 'subscribe', 'prorate'])('rejects a lifetime %s without cre
 
 it('binds an existing Launch period change to the new webhook/polling checkpoint', async () => {
   const { service } = harness('LAUNCH_V1');
-  mockPrices.mockResolvedValue({ data: [validPrice('YEARLY')] });
-  mockSubscriptions.mockResolvedValue({ data: [{ id: 'sub_existing', status: 'active', items: { data: [{ id: 'item_existing' }] } }] });
+  mockPrices.mockResolvedValue({ data: [validPrice('YEARLY', null)] });
+  mockSubscriptions.mockResolvedValue({ has_more: false, data: [{ id: 'sub_existing', customer: 'cus_fixture', status: 'active', metadata: { service: 'gitroom', billing: 'LAUNCH_V1', period: 'MONTHLY' }, items: { data: [{ id: 'item_existing', quantity: 1, price: validPrice('MONTHLY', null) }] } }] });
   mockSubscriptionUpdate.mockResolvedValue({});
   const result = await service.subscribe('tracking_cookie', 'org_fixture', 'user', { billing: 'LAUNCH_V1', period: 'YEARLY' } as any, false);
   expect(result).toHaveProperty('id');
   if (!('id' in result)) throw Error('Expected subscription checkpoint');
   expect(mockSubscriptionUpdate).toHaveBeenCalledWith('sub_existing', expect.objectContaining({
     metadata: expect.objectContaining({ billing: 'LAUNCH_V1', period: 'YEARLY', id: result.id, uniqueId: result.id, ud: 'tracking_cookie' }),
-    items: [{ id: 'item_existing', price: 'price_approved', quantity: 1 }],
+    items: [{ id: 'item_existing', price: validPrice('YEARLY', null).id, quantity: 1 }],
   }));
+});
+
+it('refuses to change cadence when the provider and stored plan disagree', async () => {
+  const { service } = harness('LAUNCH_V1', 10);
+  mockPrices.mockResolvedValue({ data: [validPrice('YEARLY', 'LAUNCH_TEAM')] });
+  mockSubscriptions.mockResolvedValue({ has_more: false, data: [{ customer: 'cus_fixture', status: 'active',
+    metadata: { service: 'gitroom', billing: 'LAUNCH_V1', period: 'MONTHLY', launchOffer: 'LAUNCH_PRO' },
+    items: { data: [{ quantity: 1, price: validPrice('MONTHLY', 'LAUNCH_PRO') }] } }] });
+  await expect(service.subscribe('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_TEAM', period: 'YEARLY' } as any, false))
+    .rejects.toThrow('does not match this offer');
+  expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
 });

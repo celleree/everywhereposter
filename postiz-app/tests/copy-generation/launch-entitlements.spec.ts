@@ -40,6 +40,10 @@ describe('launch plan entitlement boundaries', () => {
       expect(response.unlimitedChannels).toBe(true); expect(response.publicApi).toBe('');
       expect(Number.isFinite(response.totalChannels)).toBe(true);
       expect(JSON.parse(JSON.stringify(response)).unlimitedChannels).toBe(true);
+      const finite = await controller.getSelf({ id: 'user' } as any,
+        { id: 'org', users: [{ role: 'SUPERADMIN' }], subscription: { subscriptionTier: 'LAUNCH_V1', totalChannels: 5 } } as any,
+        { cookies: {}, headers: {} } as any);
+      expect(finite).toMatchObject({ totalChannels: 5, unlimitedChannels: false, publicApi: '' });
     } finally { if (previous === undefined) delete process.env.BILLING_ENABLED; else process.env.BILLING_ENABLED = previous; }
   });
   it('keeps legacy API-key presentation and finite channel limits', async () => {

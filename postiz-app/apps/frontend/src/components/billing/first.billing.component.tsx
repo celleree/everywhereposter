@@ -11,7 +11,7 @@ import { AttachToFeedbackIcon } from '@gitroom/frontend/components/new-layout/se
 import NotificationComponent from '@gitroom/frontend/components/notifications/notification.component';
 import dynamic from 'next/dynamic';
 import { LogoTextComponent } from '@gitroom/frontend/components/ui/logo-text.component';
-import { pricing, LAUNCH_PLAN, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { billingSelection, isLaunchOffer, launchOffers, LAUNCH_PLAN, planDetails, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { capitalize } from 'lodash';
 import clsx from 'clsx';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
@@ -52,7 +52,7 @@ export const FirstBillingComponent = () => {
   const user = useUser();
   const dub = useDubClickId();
   const [stripe, setStripe] = useState<null | Promise<Stripe>>(null);
-  const [tier, setTier] = useState<string>(LAUNCH_PLAN);
+  const [tier, setTier] = useState<string>('LAUNCH_STANDARD');
   const [period, setPeriod] = useState('MONTHLY');
   const fetch = useFetch();
   const modals = useModals();
@@ -65,20 +65,19 @@ export const FirstBillingComponent = () => {
   }, []);
 
   const loadCheckout = useCallback(async () => {
-    return (
-      await fetch('/billing/embedded', {
-        method: 'POST',
-        body: JSON.stringify({
-          billing: tier,
-          period: period,
-          ...(datafast_visitor_id && datafast_session_id
-            ? { datafast_visitor_id, datafast_session_id }
-            : {}),
-          ...(dub ? { dub } : {}),
-        }),
-      })
-    ).json();
-  }, [tier, period]);
+    const response = await fetch('/billing/embedded', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...billingSelection(tier),
+        period,
+        ...(datafast_visitor_id && datafast_session_id ? { datafast_visitor_id, datafast_session_id } : {}),
+        ...(dub ? { dub } : {}),
+      }),
+    });
+    const checkout = await response.json();
+    if (!response.ok || !checkout.client_secret) throw new Error('Checkout is unavailable for this selection.');
+    return checkout;
+  }, [fetch, tier, period, datafast_visitor_id, datafast_session_id, dub]);
 
   const showYouTube = () => {
     modals.openModal({
@@ -88,13 +87,15 @@ export const FirstBillingComponent = () => {
     });
   };
 
-  const { data, isLoading } = useSWR(
-    `/billing-${tier}-${period}`,
+  const { data, error, isValidating, mutate: retryCheckout } = useSWR(
+    user?.orgId ? ['launch-checkout', user.orgId, tier, period] : null,
     loadCheckout,
     {
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
-      revalidateIfStale: false,
+      revalidateOnMount: true,
+      shouldRetryOnError: false,
+      dedupingInterval: 0,
       refreshWhenOffline: false,
       refreshWhenHidden: false,
     }
@@ -183,11 +184,13 @@ export const FirstBillingComponent = () => {
           <div className="block tablet:hidden">
             <JoinOver />
           </div>
-          {!isLoading && data && stripe ? (
+          {error && !isValidating ? (
+            <div role="alert">Checkout is unavailable for this selection. <button type="button" onClick={() => retryCheckout()}>Try again</button></div>
+          ) : !isValidating && data?.client_secret && stripe ? (
             <EmbeddedBilling
+              key={data.client_secret}
               stripe={stripe}
               secret={data.client_secret}
-              showCoupon={period === 'MONTHLY'}
               autoApplyCoupon={data.auto_apply_coupon}
             />
           ) : (
@@ -226,7 +229,7 @@ export const FirstBillingComponent = () => {
                 >
                   <div>{t('billing_yearly', 'Yearly')}</div>
                   <div className="bg-btnPrimary text-white px-[8px] rounded-[4px] mobile:hidden">
-                    {t('billing_20_percent_off', '20% Off')}
+                    {t('billing_two_months_free', '2 months free')}
                   </div>
                 </div>
               </div>
@@ -234,18 +237,18 @@ export const FirstBillingComponent = () => {
             <div className="grid grid-cols-2 gap-[8px] mobile:!grid-cols-2 tablet:grid-cols-4">
               {price.map(
                 ([key, value]) => (
-                  <div
+                  <button type="button" aria-pressed={key === tier}
                     onClick={() => setTier(key)}
                     key={key}
                     className={clsx(
-                      'cursor-pointer select-none w-[266px] h-[138px] tablet:w-full tablet:h-[124px] p-[24px] tablet:p-[15px] rounded-[20px] flex flex-col',
+                      'text-start cursor-pointer select-none w-[266px] h-[138px] tablet:w-full tablet:h-[124px] p-[24px] tablet:p-[15px] rounded-[20px] flex flex-col',
                       key === tier
                         ? 'border-[1.5px] border-ai'
                         : 'border-[1.5px] border-newColColor'
                     )}
                   >
                     <div className="text-[20px] mobile:text-[18px] font-[500]">
-                      {key === LAUNCH_PLAN ? 'Launch' : capitalize(key)}
+                      {isLaunchOffer(key) ? launchOffers[key].label : capitalize(key)}
                     </div>
                     <div className="text-[24px] mobile:text-[18px] font-[400]">
                       <span className="text-[44px] mobile:text-[30px] font-[600]">
@@ -260,7 +263,7 @@ export const FirstBillingComponent = () => {
                         ? t('billing_per_month', '/ month')
                         : t('billing_per_year', '/ year')}
                     </div>
-                  </div>
+                  </button>
                 ),
                 []
               )}
@@ -291,9 +294,9 @@ type FeatureItem = {
 export const BillingFeatures: FC<{ tier: string }> = ({ tier }) => {
   const t = useT();
   const features = useMemo(() => {
-    const currentPricing = pricing[tier];
-    if (tier === LAUNCH_PLAN) return ['Unlimited connected accounts', 'Unlimited publishing and scheduling', 'One user', 'AI uses a separate prepaid balance']
-      .map((defaultValue, index) => ({ key: 'launch_feature_' + index, defaultValue }));
+    const currentPricing = planDetails(tier);
+    if (currentPricing.current === LAUNCH_PLAN) return [currentPricing.unlimited_channels ? 'Unlimited connected accounts' : `Up to ${currentPricing.channel} connected accounts`, 'Unlimited publishing and scheduling', 'One user', 'AI uses a separate prepaid balance']
+      .map((defaultValue, index) => ({ key: index === 0 && !currentPricing.unlimited_channels ? 'launch_accounts_' + currentPricing.channel : 'launch_feature_' + index, defaultValue }));
     const channelsOr = currentPricing.channel;
     const list: FeatureItem[] = [];
 

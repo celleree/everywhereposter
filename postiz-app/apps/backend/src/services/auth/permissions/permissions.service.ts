@@ -1,7 +1,7 @@
 import { AiWalletService } from '@gitroom/nestjs-libraries/database/prisma/ai-wallet/ai-wallet.service';
 import { Ability, AbilityBuilder, AbilityClass } from '@casl/ability';
 import { Injectable } from '@nestjs/common';
-import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { channelAllowance, pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
@@ -79,7 +79,7 @@ export class PermissionsService {
       }
       // check for the amount of channels
       if (section === Sections.CHANNEL) {
-        if (options.unlimited_channels) { can(action, section); continue; }
+        if (channelAllowance(subscription) === Infinity) { can(action, section); continue; }
         // Refreshing an existing channel doesn't add a new one, so skip the limit check
         // but only if the channel actually belongs to this org
         if (refreshChannelId) {
@@ -96,7 +96,8 @@ export class PermissionsService {
 
         const totalChannels = (
           await this._integrationService.getIntegrationsList(orgId)
-        ).filter((f) => !f.refreshNeeded).length;
+        ).filter(f => subscription?.subscriptionTier === 'LAUNCH_V1'
+          ? !f.disabled && !f.inBetweenSteps : !f.refreshNeeded).length;
 
         if (
           (options.channel && options.channel > totalChannels) ||

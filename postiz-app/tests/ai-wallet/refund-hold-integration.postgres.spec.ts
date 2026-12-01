@@ -38,7 +38,7 @@ const fixture = process.env.AI_WALLET_TEST_DATABASE_URL;
     const service = new SubscriptionService(subscriptions, { getIntegrationsList: async () => [], changeActiveCron: jest.fn(), restoreActiveCron: jest.fn() } as any,
       { enforceSingleEnabledOwner: jest.fn(), disableOrEnableNonSuperAdminUsers: jest.fn() } as any, repository);
     await service.reconcileLaunchSubscription(`cus_${org}`, async () => active
-      ? { status: 'active', identifier: `sub_${org}`, period: 'MONTHLY', cancelAt: null } : null);
+      ? { status: 'active', identifier: `sub_${org}`, totalChannels: 0, period: 'MONTHLY', cancelAt: null } : null);
   };
   it('serializes competing refund requests with new spending without overlapping funds', async () => {
     const results = await Promise.allSettled([requests.request(org, 'u', key()), requests.request(org, 'u', key()),

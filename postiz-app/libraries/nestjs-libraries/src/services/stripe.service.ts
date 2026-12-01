@@ -7,7 +7,7 @@ import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/o
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { BillingSubscribeDto } from '@gitroom/nestjs-libraries/dtos/billing/billing.subscribe.dto';
 import { groupBy } from 'lodash';
-import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { isLaunchOffer, launchOfferForChannels, launchOffers, planDetails, pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { TrackService } from '@gitroom/nestjs-libraries/track/track.service';
 import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/users.service';
@@ -51,37 +51,55 @@ export class StripeService {
     if (body.billing === 'LAUNCH_V1' && legacy) {
       throw new ForbiddenException('Legacy subscription conversion requires an explicit migration');
     }
+    if (body.launchOffer !== undefined && (body.billing !== 'LAUNCH_V1' || !isLaunchOffer(body.launchOffer))) {
+      throw new ForbiddenException('Invalid launch offer');
+    }
+    if (body.billing === 'LAUNCH_V1') {
+      if (!current && !body.launchOffer) throw new ForbiddenException('Select a current launch offer');
+      if (current) {
+        const validCohort = current.subscriptionTier === 'LAUNCH_V1' &&
+          (body.launchOffer ? launchOfferForChannels(current.totalChannels) === body.launchOffer : current.totalChannels === 0);
+        if (!validCohort) throw new ForbiddenException('Existing subscriptions retain their current offer');
+      }
+    }
   }
 
-  private validLaunchPrice(price: Stripe.Price, period: 'MONTHLY' | 'YEARLY') {
+  private launchLookupKey(period: 'MONTHLY' | 'YEARLY', offer?: string) {
+    const version = isLaunchOffer(offer) ? 'v2_' + launchOffers[offer].label.toLowerCase() : 'v1';
+    return `everywhereposter_launch_${version}_${period.toLowerCase()}`;
+  }
+
+  private validLaunchPrice(price: Stripe.Price, period: 'MONTHLY' | 'YEARLY', offer?: string) {
+    if (offer !== undefined && !isLaunchOffer(offer)) return false;
     const monthly = period === 'MONTHLY';
+    const plan = planDetails(offer ?? 'LAUNCH_V1');
     return price.currency === 'usd' && price.type === 'recurring' &&
-      price.unit_amount === (monthly ? 900 : 9000) &&
+      price.unit_amount === (monthly ? plan.month_price : plan.year_price) * 100 &&
       price.recurring?.interval === (monthly ? 'month' : 'year') &&
       price.recurring?.interval_count === 1 && price.billing_scheme === 'per_unit' &&
-      price.lookup_key === (monthly ? 'everywhereposter_launch_v1_monthly' : 'everywhereposter_launch_v1_yearly') &&
-      price.metadata?.plan_version === 'LAUNCH_V1';
+      (!offer || (price.recurring.usage_type === 'licensed' && price.transform_quantity === null)) &&
+      price.lookup_key === this.launchLookupKey(period, offer) &&
+      price.metadata?.plan_version === (offer ? 'LAUNCH_V2' : 'LAUNCH_V1');
   }
 
-  private async launchPrice(period: 'MONTHLY' | 'YEARLY', bounded = false) {
-    const lookupKey = period === 'MONTHLY' ? 'everywhereposter_launch_v1_monthly' : 'everywhereposter_launch_v1_yearly';
+  private async launchPrice(period: 'MONTHLY' | 'YEARLY', offer?: string, bounded = false) {
+    const lookupKey = this.launchLookupKey(period, offer);
     const query = { active: true, lookup_keys: [lookupKey], limit: 2 };
     const prices = bounded ? await stripe.prices.list(query, launchRequestOptions) : await stripe.prices.list(query);
-    if (prices.data.length !== 1 || !prices.data[0].active || !this.validLaunchPrice(prices.data[0], period)) {
+    if (prices.data.length !== 1 || !prices.data[0].active || !this.validLaunchPrice(prices.data[0], period, offer)) {
       throw new ServiceUnavailableException('The approved launch price is not configured');
     }
     return prices.data[0];
   }
 
-  private assertLaunchEvent(event: Stripe.CustomerSubscriptionCreatedEvent | Stripe.CustomerSubscriptionUpdatedEvent) {
-    const subscription = event.data.object;
+  private assertLaunchContract(subscription: Stripe.Subscription) {
     const items = subscription.items?.data || [];
-    const launchPrice = items.some(item => item.price.metadata?.plan_version === 'LAUNCH_V1' || item.price.lookup_key?.startsWith('everywhereposter_launch_v1_'));
+    const launchPrice = items.some(item => ['LAUNCH_V1', 'LAUNCH_V2'].includes(item.price.metadata?.plan_version) || item.price.lookup_key?.startsWith('everywhereposter_launch_'));
     if (subscription.metadata.billing !== 'LAUNCH_V1' && !launchPrice) return;
     if (subscription.metadata.billing !== 'LAUNCH_V1') throw new ForbiddenException('Launch price requires launch subscription metadata');
     const period = subscription.metadata.period;
-    if ((period !== 'MONTHLY' && period !== 'YEARLY') || items.length !== 1 ||
-        items[0].quantity !== 1 || !this.validLaunchPrice(items[0].price, period)) {
+    if ((period !== 'MONTHLY' && period !== 'YEARLY') || subscription.items?.has_more || items.length !== 1 ||
+        items[0].quantity !== 1 || !this.validLaunchPrice(items[0].price, period, subscription.metadata.launchOffer)) {
       throw new ForbiddenException('Subscription does not match the approved launch price');
     }
   }
@@ -174,6 +192,19 @@ export class StripeService {
       throw new ServiceUnavailableException('Subscription history is incomplete');
     }
     return history.data;
+  }
+
+  private async currentLaunchForPeriodChange(customer: string, offer?: string) {
+    const history = await this.currentCustomerSubscriptions(customer, true);
+    const live = history.filter(sub => !['canceled', 'incomplete_expired'].includes(sub.status));
+    const current = live[0];
+    if (live.length !== 1 || current.customer !== customer || !['active', 'trialing'].includes(current.status) ||
+        current.metadata?.service !== 'gitroom' || current.metadata.billing !== 'LAUNCH_V1' ||
+        current.metadata.launchOffer !== offer) {
+      throw new ConflictException('Current subscription does not match this offer');
+    }
+    this.assertLaunchContract(current);
+    return current;
   }
 
   private assertNoLiveSubscriptions(history: Stripe.Subscription[], customer: string) {
@@ -282,7 +313,7 @@ export class StripeService {
         !['MONTHLY', 'YEARLY'].includes(period) || !['open', 'complete', 'expired'].includes(session.status || '') ||
         !items || items.has_more !== false || items.data.length !== 1 || items.data[0].quantity !== 1 ||
         !items.data[0].price || items.data[0].price.id !== params.line_items?.[0].price ||
-        !this.validLaunchPrice(items.data[0].price, period) || ![false, null].includes(session.allow_promotion_codes) ||
+        !this.validLaunchPrice(items.data[0].price, period, params.subscription_data?.metadata?.launchOffer as string | undefined) || ![false, null].includes(session.allow_promotion_codes) ||
         session.payment_method_collection !== 'always' || session.payment_method_types.length !== 1 ||
         session.payment_method_types[0] !== 'card' || !this.hasNoCheckoutRecovery(session)) {
       throw new ConflictException('Checkout does not match its approved immutable request');
@@ -309,7 +340,7 @@ export class StripeService {
   private async launchCheckout(mode: 'hosted' | 'custom', ud: string, organizationId: string,
     userId: string, body: BillingSubscribeDto, allowTrial: boolean) {
     await this.assertSaleEligible(organizationId, body);
-    const price = await this.launchPrice(body.period, true);
+    const price = await this.launchPrice(body.period, body.launchOffer, true);
     const binding = await this.launchCustomer(organizationId, userId);
     if (allowTrial && !binding.allowTrial) throw new ConflictException('Trial eligibility changed; refresh billing');
     for (let round = 0; round < 2; round++) {
@@ -356,12 +387,14 @@ export class StripeService {
           continue;
         }
         this.assertNoLiveSubscriptions(subscriptions, binding.customer);
+        const sameSelection = saved.subscription_data?.metadata?.period === body.period &&
+          saved.subscription_data?.metadata?.launchOffer === body.launchOffer;
         if (attempt.state === 'SETTLEMENT_PENDING' || saved.ui_mode !== mode ||
             Boolean(saved.subscription_data?.trial_period_days) !== allowTrial ||
-            (saved.subscription_data?.metadata?.period === body.period && saved.line_items?.[0].price !== price.id)) {
+            (sameSelection && saved.line_items?.[0].price !== price.id)) {
           throw new ConflictException('Checkout mode or contract changed; the existing session must finish or expire');
         }
-        if (saved.subscription_data?.metadata?.period !== body.period || attempt.state === 'EXPIRING') {
+        if (!sameSelection || attempt.state === 'EXPIRING') {
           this.assertLaunchLease(attempt);
           attempt = await this._subscriptionService.transitionLaunchCheckout(attempt, [attempt.state], { state: 'EXPIRING' });
           try {
@@ -406,17 +439,19 @@ export class StripeService {
       if (current.customer !== customer || current.metadata.service !== 'gitroom' || !current.metadata.uniqueId) {
         throw new ForbiddenException('Launch subscription identity does not match');
       }
-      this.assertLaunchEvent({ ...event, data: { object: current } } as Stripe.CustomerSubscriptionUpdatedEvent);
+      this.assertLaunchContract(current);
       if (!(await this.checkValidCard({ ...event, data: { object: current } } as Stripe.CustomerSubscriptionUpdatedEvent))) {
         throw new ServiceUnavailableException('Launch card validation has not completed');
       }
+      const offer = current.metadata.launchOffer;
       return { status: current.status, identifier: current.metadata.uniqueId,
+        totalChannels: isLaunchOffer(offer) ? launchOffers[offer].channels : 0,
         period: current.metadata.period as 'MONTHLY' | 'YEARLY', cancelAt: current.cancel_at };
     });
   }
 
   async createSubscription(event: Stripe.CustomerSubscriptionCreatedEvent) {
-    this.assertLaunchEvent(event);
+    this.assertLaunchContract(event.data.object);
     if (event.data.object.metadata.billing === 'LAUNCH_V1') return this.reconcileLaunchEvent(event);
     const {
       uniqueId,
@@ -451,7 +486,7 @@ export class StripeService {
     );
   }
   async updateSubscription(event: Stripe.CustomerSubscriptionUpdatedEvent) {
-    this.assertLaunchEvent(event);
+    this.assertLaunchContract(event.data.object);
     if (event.data.object.metadata.billing === 'LAUNCH_V1') return this.reconcileLaunchEvent(event);
     const {
       uniqueId,
@@ -538,7 +573,7 @@ export class StripeService {
     await this.assertSaleEligible(organizationId, body);
     const priceData = pricing[body.billing];
     const findPrice = body.billing === 'LAUNCH_V1'
-      ? await this.launchPrice(body.period)
+      ? await this.launchPrice(body.period, body.launchOffer)
       : await (async () => {
     const allProducts = await stripe.products.list({
       active: true,
@@ -590,14 +625,10 @@ export class StripeService {
 
     const proration_date = Math.floor(Date.now() / 1000);
 
-    const currentUserSubscription = {
-      data: (
-        await stripe.subscriptions.list({
-          customer,
-          status: 'all',
-        })
-      ).data.filter((f) => f.status === 'active' || f.status === 'trialing'),
-    };
+    const currentUserSubscription = body.billing === 'LAUNCH_V1'
+      ? { data: [await this.currentLaunchForPeriodChange(customer, body.launchOffer)] }
+      : { data: (await stripe.subscriptions.list({ customer, status: 'all' })).data
+          .filter(sub => sub.status === 'active' || sub.status === 'trialing') };
 
     try {
       const price = await stripe.invoices.createPreview({
@@ -701,8 +732,8 @@ export class StripeService {
 
   private isLaunchSubscription(subscription: Stripe.Subscription) {
     return subscription.metadata?.billing === 'LAUNCH_V1' || subscription.items?.data?.some(item =>
-      item.price.metadata?.plan_version === 'LAUNCH_V1' ||
-      item.price.lookup_key?.startsWith('everywhereposter_launch_v1_'));
+      ['LAUNCH_V1', 'LAUNCH_V2'].includes(item.price.metadata?.plan_version) ||
+      item.price.lookup_key?.startsWith('everywhereposter_launch_'));
   }
 
   async createBillingPortalLink(customer: string) {
@@ -1113,7 +1144,7 @@ export class StripeService {
     const org = await this._organizationService.getOrgById(organizationId);
     await this.assertSaleEligible(organizationId, body);
     const findPrice = body.billing === 'LAUNCH_V1'
-      ? await this.launchPrice(body.period)
+      ? await this.launchPrice(body.period, body.launchOffer)
       : await (async () => {
     const allProducts = await stripe.products.list({
       active: true,
@@ -1181,14 +1212,10 @@ export class StripeService {
       );
     }
 
-    const currentUserSubscription = {
-      data: (
-        await stripe.subscriptions.list({
-          customer,
-          status: 'all',
-        })
-      ).data.filter((f) => f.status === 'active' || f.status === 'trialing'),
-    };
+    const currentUserSubscription = body.billing === 'LAUNCH_V1'
+      ? { data: [await this.currentLaunchForPeriodChange(customer, body.launchOffer)] }
+      : { data: (await stripe.subscriptions.list({ customer, status: 'all' })).data
+          .filter(sub => sub.status === 'active' || sub.status === 'trialing') };
 
     try {
       await stripe.subscriptions.update(currentUserSubscription.data[0].id, {

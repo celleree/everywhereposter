@@ -10,6 +10,21 @@ jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.
 const keys = ['BILLING_ENABLED', 'AI_WALLET_ENABLED', 'AI_WALLET_TEXT_ENABLED', 'AI_WALLET_TRANSCRIPTION_ENABLED'];
 const saved = keys.map(key => process.env[key]);
 afterAll(() => { keys.forEach((key, i) => saved[i] === undefined ? delete process.env[key] : process.env[key] = saved[i]); });
+it.each([5, 10, 30, 100])('enforces the %i account cap and allows an owned account to reconnect', async cap => {
+  process.env.BILLING_ENABLED = 'true';
+  let connected = cap - 1;
+  const integration = { getIntegrationsList: async () => Array(connected).fill({}), getIntegrationById: async (_org, id) => id === 'owned' };
+  const service = new PermissionsService({ getSubscriptionByOrganizationId: async () => ({ subscriptionTier: 'LAUNCH_V1', totalChannels: cap }) } as any,
+    {} as any, integration as any, {} as any);
+  const canConnect = async (refresh?: string) => (await service.check('org', new Date(), 'USER',
+    [[AuthorizationActions.Create, Sections.CHANNEL]], refresh)).can(AuthorizationActions.Create, Sections.CHANNEL);
+  expect(await canConnect()).toBe(true);
+  connected++;
+  expect(await canConnect()).toBe(false);
+  expect(await canConnect('other')).toBe(false);
+  expect(await canConnect('owned')).toBe(true);
+});
+
 it.each(['true', 'false'])('launch permits unlimited ordinary posting but rejects unmetered AI with billing flag %s', async (flag) => {
   process.env.BILLING_ENABLED = flag;
   const posts = { countPostsFromDay: jest.fn().mockResolvedValue(9999999) };

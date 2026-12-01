@@ -1,4 +1,6 @@
-import { IsIn } from 'class-validator';
+import { IsIn, ValidateIf } from 'class-validator';
+
+import { launchOffers, type LaunchOffer } from '../../database/prisma/subscriptions/pricing';
 
 export class BillingSubscribeDto {
   @IsIn(['MONTHLY', 'YEARLY'])
@@ -6,6 +8,10 @@ export class BillingSubscribeDto {
 
   @IsIn(['STANDARD', 'PRO', 'TEAM', 'ULTIMATE', 'LAUNCH_V1'])
   billing: 'STANDARD' | 'PRO' | 'TEAM' | 'ULTIMATE' | 'LAUNCH_V1';
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(Object.keys(launchOffers))
+  launchOffer?: LaunchOffer;
 
   utm: string;
 
