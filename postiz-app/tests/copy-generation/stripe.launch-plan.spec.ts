@@ -364,3 +364,12 @@ it('refuses to change cadence when the provider and stored plan disagree', async
     .rejects.toThrow('does not match this offer');
   expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
 });
+
+it('returns the customer-specific prices through the existing billing catalog API', async () => {
+  const prices = await harness().service.getPackages('org_fixture');
+  expect(prices.month.map(p => p.price)).toEqual([27, 37, 46, 94]);
+  expect(prices.year.map(p => p.price)).toEqual([270, 370, 460, 940]);
+  expect((await harness('LAUNCH_V1', 30).service.getPackages('org_fixture')).month).toEqual([{ name: 'Pro', recurring: 'month', price: 46 }]);
+  expect((await harness('LAUNCH_V1', 0).service.getPackages('org_fixture')).year).toEqual([{ name: 'Launch', recurring: 'year', price: 90 }]);
+  expect(mockPrices).not.toHaveBeenCalled();
+});

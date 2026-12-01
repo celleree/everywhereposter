@@ -182,8 +182,8 @@ export class UsersController {
 
   @Get('/subscription/tiers')
   @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
-  async tiers() {
-    return this._stripeService.getPackages();
+  async tiers(@GetOrgFromRequest() organization: Organization) {
+    return this._stripeService.getPackages(organization.id);
   }
 
   @Post('/join-org')

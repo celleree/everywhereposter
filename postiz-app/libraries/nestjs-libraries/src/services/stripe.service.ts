@@ -7,7 +7,7 @@ import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/o
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { BillingSubscribeDto } from '@gitroom/nestjs-libraries/dtos/billing/billing.subscribe.dto';
 import { groupBy } from 'lodash';
-import { isLaunchOffer, launchOfferForChannels, launchOffers, planDetails, pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { isLaunchOffer, launchOfferForChannels, launchOffers, planDetails, pricing, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { TrackService } from '@gitroom/nestjs-libraries/track/track.service';
 import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/users.service';
@@ -543,7 +543,16 @@ export class StripeService {
     return canonical.paymentId!;
   }
 
-  async getPackages() {
+  async getPackages(organizationId: string) {
+    const sub = await this._subscriptionService.getSubscription(organizationId);
+    if (!sub || sub.subscriptionTier === 'LAUNCH_V1') {
+      const plans = purchasePlans(sub?.subscriptionTier, sub?.totalChannels);
+      const items = plans.map(([key, plan]) => ({ name: isLaunchOffer(key) ? launchOffers[key].label : 'Launch', plan }));
+      return {
+        month: items.map(({ name, plan }) => ({ name, recurring: 'month', price: plan.month_price })),
+        year: items.map(({ name, plan }) => ({ name, recurring: 'year', price: plan.year_price })),
+      };
+    }
     const products = await stripe.prices.list({
       active: true,
       expand: ['data.tiers', 'data.product'],

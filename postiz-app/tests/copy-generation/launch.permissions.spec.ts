@@ -13,7 +13,7 @@ afterAll(() => { keys.forEach((key, i) => saved[i] === undefined ? delete proces
 it.each([5, 10, 30, 100])('enforces the %i account cap and allows an owned account to reconnect', async cap => {
   process.env.BILLING_ENABLED = 'true';
   let connected = cap - 1;
-  const integration = { getIntegrationsList: async () => Array(connected).fill({}), getIntegrationById: async (_org, id) => id === 'owned' };
+  const integration = { getIntegrationsList: async () => Array.from({ length: connected }, (_, i) => ({ id: 'db-' + i, internalId: 'provider-' + i })) };
   const service = new PermissionsService({ getSubscriptionByOrganizationId: async () => ({ subscriptionTier: 'LAUNCH_V1', totalChannels: cap }) } as any,
     {} as any, integration as any, {} as any);
   const canConnect = async (refresh?: string) => (await service.check('org', new Date(), 'USER',
@@ -22,7 +22,8 @@ it.each([5, 10, 30, 100])('enforces the %i account cap and allows an owned accou
   connected++;
   expect(await canConnect()).toBe(false);
   expect(await canConnect('other')).toBe(false);
-  expect(await canConnect('owned')).toBe(true);
+  expect(await canConnect('db-0')).toBe(true);
+  expect(await canConnect('provider-0')).toBe(true);
 });
 
 it.each(['true', 'false'])('launch permits unlimited ordinary posting but rejects unmetered AI with billing flag %s', async (flag) => {

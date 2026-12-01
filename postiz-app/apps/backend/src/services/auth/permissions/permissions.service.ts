@@ -82,7 +82,8 @@ export class PermissionsService {
         if (channelAllowance(subscription) === Infinity) { can(action, section); continue; }
         // Refreshing an existing channel doesn't add a new one, so skip the limit check
         // but only if the channel actually belongs to this org
-        if (refreshChannelId) {
+        const cappedLaunch = subscription?.subscriptionTier === 'LAUNCH_V1';
+        if (refreshChannelId && !cappedLaunch) {
           const existingIntegration =
             await this._integrationService.getIntegrationById(
               orgId,
@@ -94,10 +95,14 @@ export class PermissionsService {
           }
         }
 
-        const totalChannels = (
-          await this._integrationService.getIntegrationsList(orgId)
-        ).filter(f => subscription?.subscriptionTier === 'LAUNCH_V1'
-          ? !f.disabled && !f.inBetweenSteps : !f.refreshNeeded).length;
+        const integrations = await this._integrationService.getIntegrationsList(orgId);
+        // The Channels screen sends the provider's internal ID on reconnect.
+        if (cappedLaunch && refreshChannelId && integrations.some(channel => !channel.disabled &&
+            (channel.id === refreshChannelId || channel.internalId === refreshChannelId))) {
+          can(action, section);
+          continue;
+        }
+        const totalChannels = integrations.filter(f => cappedLaunch ? !f.disabled && !f.inBetweenSteps : !f.refreshNeeded).length;
 
         if (
           (options.channel && options.channel > totalChannels) ||
