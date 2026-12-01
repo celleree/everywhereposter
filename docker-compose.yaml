@@ -63,6 +63,7 @@ services:
       # CLOUDFLARE_REGION: 'auto'
 
       # === Social Media API Settings
+      X_POST_ALLOWANCE_ENABLED: '${X_POST_ALLOWANCE_ENABLED:-false}'
       X_API_KEY: '${X_API_KEY:-}'
       X_API_SECRET: '${X_API_SECRET:-}'
       X_URL: '${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required. Use localhost/local tunnel for local dev, not the production domain.}'
