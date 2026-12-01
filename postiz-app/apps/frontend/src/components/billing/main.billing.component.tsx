@@ -11,7 +11,7 @@ import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import dayjs from 'dayjs';
 import clsx from 'clsx';
-import { pricing, LAUNCH_PLAN, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { billingSelection, isLaunchOffer, launchOffers, launchOfferForChannels, planDetails, pricing, LAUNCH_PLAN, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { FAQComponent } from '@gitroom/frontend/components/billing/faq.component';
 import { useSWRConfig } from 'swr';
 import { useUser } from '@gitroom/frontend/components/layout/user.context';
@@ -23,7 +23,6 @@ import { useFireEvents } from '@gitroom/helpers/utils/use.fire.events';
 import { useUtmUrl } from '@gitroom/helpers/utils/utm.saver';
 import { useTrack } from '@gitroom/react/helpers/use.track';
 import { TrackEnum } from '@gitroom/nestjs-libraries/user/track.enum';
-import { PurchaseCrypto } from '@gitroom/frontend/components/billing/purchase.crypto';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import { FinishTrial } from '@gitroom/frontend/components/billing/finish.trial';
 import { newDayjs } from '@gitroom/frontend/components/layout/set.timezone';
@@ -32,7 +31,7 @@ import { LogoutComponent } from '@gitroom/frontend/components/layout/logout.comp
 
 export const Prorate: FC<{
   period: 'MONTHLY' | 'YEARLY';
-  pack: 'STANDARD' | 'PRO';
+  pack: string;
 }> = (props) => {
   const { period, pack } = props;
   const t = useT();
@@ -48,7 +47,7 @@ export const Prorate: FC<{
             method: 'POST',
             body: JSON.stringify({
               period,
-              billing: pack,
+              ...billingSelection(pack),
             }),
           })
         ).json()
@@ -77,12 +76,12 @@ export const Prorate: FC<{
   );
 };
 export const Features: FC<{
-  pack: 'FREE' | 'STANDARD' | 'PRO' | 'LAUNCH_V1';
+  pack: string;
 }> = (props) => {
   const { pack } = props;
   const features = useMemo(() => {
-    const currentPricing = pricing[pack];
-    if (pack === LAUNCH_PLAN) return ['Unlimited connected accounts', 'Unlimited publishing and scheduling', 'One user', 'AI uses a separate prepaid balance'];
+    const currentPricing = planDetails(pack);
+    if (currentPricing.current === LAUNCH_PLAN) return [currentPricing.unlimited_channels ? 'Unlimited connected accounts' : `Up to ${currentPricing.channel} connected accounts`, 'Unlimited publishing and scheduling', 'One user', 'AI uses a separate prepaid balance'];
     const channelsOr = currentPricing.channel;
     const list = [];
     list.push(`${channelsOr} ${channelsOr === 1 ? 'channel' : 'channels'}`);
@@ -269,10 +268,11 @@ export const MainBillingComponent: FC<{
     if (period === 'MONTHLY' && monthlyOrYearly === 'on') {
       return '';
     }
-    return subscription?.subscriptionTier;
+    return subscription.subscriptionTier === LAUNCH_PLAN
+      ? launchOfferForChannels(subscription.totalChannels) ?? LAUNCH_PLAN : subscription.subscriptionTier;
   }, [subscription, initialChannels, monthlyOrYearly, period]);
   const moveToCheckout = useCallback(
-    (billing: 'STANDARD' | 'PRO' | 'FREE', reactivate = false) =>
+    (billing: string, reactivate = false) =>
       async () => {
         if (reactivate) {
           setLoading(true);
@@ -299,7 +299,7 @@ export const MainBillingComponent: FC<{
 
         const messages = [];
         if (
-          !pricing[billing].team_members &&
+          !planDetails(billing).team_members &&
           pricing[subscription?.subscriptionTier!]?.team_members
         ) {
           messages.push(
@@ -381,13 +381,13 @@ export const MainBillingComponent: FC<{
           return;
         }
         setLoading(true);
-        const { url, portal } = await (
+        const { url, portal, id } = await (
           await fetch('/billing/subscribe', {
             method: 'POST',
             body: JSON.stringify({
               period: monthlyOrYearly === 'on' ? 'YEARLY' : 'MONTHLY',
               utm,
-              billing,
+              ...billingSelection(billing),
               ...(dub ? { dub } : {}),
             }),
           })
@@ -395,7 +395,7 @@ export const MainBillingComponent: FC<{
         if (url) {
           await track(TrackEnum.InitiateCheckout, {
             value:
-              pricing[billing][
+              planDetails(billing)[
                 monthlyOrYearly === 'on' ? 'year_price' : 'month_price'
               ],
           });
@@ -412,24 +412,26 @@ export const MainBillingComponent: FC<{
           ) {
             window.open(portal);
           }
-        } else {
+        } else if (id) {
           setPeriod(monthlyOrYearly === 'on' ? 'YEARLY' : 'MONTHLY');
           setSubscription((subs) => ({
             ...subs!,
-            subscriptionTier: billing,
+            subscriptionTier: billingSelection(billing).billing as Subscription['subscriptionTier'],
             cancelAt: null,
           }));
           mutate(
             '/user/self',
             {
               ...user,
-              tier: billing,
+              tier: billingSelection(billing).billing,
             },
             {
               revalidate: false,
             }
           );
           toast.show('Subscription updated successfully');
+        } else {
+          toast.show('Subscription could not be updated. Refresh billing and try again.');
         }
         setLoading(false);
       },
@@ -454,13 +456,13 @@ export const MainBillingComponent: FC<{
 
       {finishTrial && <FinishTrial close={() => setFinishTrial(false)} />}
       <div className="flex gap-[16px] [@media(max-width:1024px)]:flex-col [@media(max-width:1024px)]:text-center">
-        {purchasePlans(subscription?.subscriptionTier)
+        {purchasePlans(subscription?.subscriptionTier, subscription?.totalChannels)
           .map(([name, values]) => (
             <div
               key={name}
               className="flex-1 bg-sixth border border-customColor6 rounded-[4px] p-[24px] gap-[16px] flex flex-col [@media(max-width:1024px)]:items-center"
             >
-              <div className="text-[18px]">{name === LAUNCH_PLAN ? 'Launch' : name}</div>
+              <div className="text-[18px]">{isLaunchOffer(name) ? launchOffers[name].label : name === LAUNCH_PLAN ? 'Launch' : name}</div>
               <div className="text-[38px] flex gap-[2px] items-center">
                 <div>
                   $
@@ -502,7 +504,7 @@ export const MainBillingComponent: FC<{
                         '!bg-red-500'
                     )}
                     onClick={moveToCheckout(
-                      name.toUpperCase() as 'STANDARD' | 'PRO'
+                      name
                     )}
                   >
                     {currentPackage === name.toUpperCase()
@@ -528,17 +530,16 @@ export const MainBillingComponent: FC<{
                   !!name && (
                     <Prorate
                       period={monthlyOrYearly === 'on' ? 'YEARLY' : 'MONTHLY'}
-                      pack={name.toUpperCase() as 'STANDARD' | 'PRO'}
+                      pack={name}
                     />
                   )}
               </div>
               <Features
-                pack={name.toUpperCase() as 'FREE' | 'STANDARD' | 'PRO'}
+                pack={name}
               />
             </div>
           ))}
       </div>
-      {!subscription?.id && <PurchaseCrypto />}
       {!!subscription?.id && (
         <div className="flex justify-center mt-[20px] gap-[10px]">
           <Button onClick={updatePayment}>

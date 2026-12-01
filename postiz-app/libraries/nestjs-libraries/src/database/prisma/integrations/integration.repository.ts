@@ -1,7 +1,7 @@
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import dayjs from 'dayjs';
-import { Integration } from '@prisma/client';
+import { Integration, Prisma } from '@prisma/client';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { IntegrationTimeDto } from '@gitroom/nestjs-libraries/dtos/integrations/integration.time.dto';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
@@ -11,7 +11,7 @@ import { PlugDto } from '@gitroom/nestjs-libraries/dtos/plugs/plug.dto';
 export class IntegrationRepository {
   private storage = UploadFactory.createStorage();
   constructor(
-    private _integration: PrismaRepository<'integration'>,
+    private _integration: PrismaRepository<'integration' | '$transaction'>,
     private _posts: PrismaRepository<'post'>,
     private _plugs: PrismaRepository<'plugs'>,
     private _exisingPlugData: PrismaRepository<'exisingPlugData'>,
@@ -19,6 +19,27 @@ export class IntegrationRepository {
     private _mentions: PrismaRepository<'mentions'>,
     private _analyticsSnapshots: PrismaRepository<'integrationAnalyticsSnapshot'>
   ) {}
+
+  // Serialize slot-consuming writes with each other and with Stripe entitlement changes.
+  // Pending page selections reserve a slot. Replacing or reconnecting an existing
+  // account can succeed even when the workspace is already at its limit.
+  private withChannelAllowance<T>(org: string, write: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this._integration.model.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${org}, 2))::text`;
+      const plan = await tx.subscription.findFirst({
+        where: { organizationId: org, deletedAt: null, subscriptionTier: 'LAUNCH_V1', totalChannels: { gt: 0 } },
+        select: { totalChannels: true },
+      });
+      if (!plan) return write(tx);
+      const enabled: Prisma.IntegrationWhereInput = { organizationId: org, disabled: false, deletedAt: null };
+      const previous = await tx.integration.count({ where: enabled });
+      const result = await write(tx);
+      if (await tx.integration.count({ where: enabled }) > Math.max(previous, plan.totalChannels)) {
+        throw new ConflictException('You have reached the connected account limit for your plan');
+      }
+      return result;
+    });
+  }
 
   getMentions(platform: string, q: string) {
     return this._mentions.model.mentions.findMany({
@@ -222,46 +243,48 @@ export class IntegrationRepository {
       params.picture = await this.storage.uploadSimple(params.picture);
     }
 
-    const existing = await this._integration.model.integration.findUnique({
-      where: {
-        organizationId_internalId: {
-          organizationId: params.organizationId!,
-          internalId: params.internalId,
-        },
-      },
-    });
-
-    if (existing) {
-      await this._posts.model.post.updateMany({
+    return this.withChannelAllowance(params.organizationId!, async tx => {
+      const existing = await tx.integration.findUnique({
         where: {
-          integrationId: id,
-        },
-        data: {
-          deletedAt: new Date(),
+          organizationId_internalId: {
+            organizationId: params.organizationId!,
+            internalId: params.internalId,
+          },
         },
       });
 
-      await this._integration.model.integration.update({
+      if (existing) {
+        await tx.post.updateMany({
+          where: {
+            integrationId: id,
+          },
+          data: {
+            deletedAt: new Date(),
+          },
+        });
+
+        await tx.integration.update({
+          where: {
+            id,
+          },
+          data: {
+            internalId: `deleted_${params.internalId}_${makeId(10)}`,
+            deletedAt: new Date(),
+          },
+        });
+      }
+
+      return tx.integration.update({
         where: {
-          id,
+          ...(existing ? { id: existing.id } : { id }),
         },
         data: {
-          internalId: `deleted_${params.internalId}_${makeId(10)}`,
-          deletedAt: new Date(),
+          ...params,
+          disabled: false,
+          disabledByBilling: false,
+          deletedAt: null,
         },
       });
-    }
-
-    return this._integration.model.integration.update({
-      where: {
-        ...(existing ? { id: existing.id } : { id }),
-      },
-      data: {
-        ...params,
-        disabled: false,
-        disabledByBilling: false,
-        deletedAt: null,
-      },
     });
   }
 
@@ -312,7 +335,7 @@ export class IntegrationRepository {
           ]),
         }
       : {};
-    const upsert = await this._integration.model.integration.upsert({
+    const upsert = await this.withChannelAllowance(org, tx => tx.integration.upsert({
       where: {
         organizationId_internalId: {
           internalId,
@@ -365,7 +388,7 @@ export class IntegrationRepository {
         deletedAt: null,
         refreshNeeded: false,
       },
-    });
+    }));
 
     if (oneTimeToken) {
       const rootId =
@@ -641,7 +664,7 @@ export class IntegrationRepository {
   }
 
   async enableChannel(org: string, id: string) {
-    await this._integration.model.integration.update({
+    await this.withChannelAllowance(org, tx => tx.integration.update({
       where: {
         id,
         organizationId: org,
@@ -650,7 +673,7 @@ export class IntegrationRepository {
         disabled: false,
         disabledByBilling: false,
       },
-    });
+    }));
   }
 
   getPostsForChannel(org: string, id: string) {
@@ -736,37 +759,39 @@ export class IntegrationRepository {
       return { count: 0 };
     }
 
-    const getChannels = await this._integration.model.integration.findMany({
-      where: {
-        organizationId: org,
-        disabled: true,
-        disabledByBilling: true,
-        deletedAt: null,
-      },
-      take: totalChannels,
-      select: {
-        id: true,
-      },
-    });
-
-    if (!getChannels.length) {
-      return { count: 0 };
-    }
-
-    return this._integration.model.integration.updateMany({
-      where: {
-        organizationId: org,
-        id: {
-          in: getChannels.map((channel) => channel.id),
+    return this.withChannelAllowance(org, async tx => {
+      const getChannels = await tx.integration.findMany({
+        where: {
+          organizationId: org,
+          disabled: true,
+          disabledByBilling: true,
+          deletedAt: null,
         },
-        disabled: true,
-        disabledByBilling: true,
-        deletedAt: null,
-      },
-      data: {
-        disabled: false,
-        disabledByBilling: false,
-      },
+        take: totalChannels,
+        select: {
+          id: true,
+        },
+      });
+
+      if (!getChannels.length) {
+        return { count: 0 };
+      }
+
+      return tx.integration.updateMany({
+        where: {
+          organizationId: org,
+          id: {
+            in: getChannels.map((channel) => channel.id),
+          },
+          disabled: true,
+          disabledByBilling: true,
+          deletedAt: null,
+        },
+        data: {
+          disabled: false,
+          disabledByBilling: false,
+        },
+      });
     });
   }
 

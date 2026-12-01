@@ -19,7 +19,7 @@ import { AuthService } from '@gitroom/backend/services/auth/auth.service';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
 import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
 import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
-import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { channelAllowance, pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { ApiTags } from '@nestjs/swagger';
 import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/users.service';
 import { UserDetailDto } from '@gitroom/nestjs-libraries/dtos/users/user.details.dto';
@@ -78,11 +78,11 @@ export class UsersController {
     return {
       ...user,
       orgId: organization.id,
-      unlimitedChannels: launchPlan,
+      unlimitedChannels: channelAllowance((organization as any).subscription) === Infinity,
       // @ts-ignore
-      totalChannels: !billingEnabled ? 10000 : organization?.subscription?.totalChannels || pricing.FREE.channel,
+      totalChannels: !billingEnabled && !launchPlan ? 10000 : (organization?.subscription?.totalChannels ?? pricing.FREE.channel),
       // @ts-ignore
-      tier: !billingEnabled ? 'ULTIMATE' : organization?.subscription?.subscriptionTier || 'FREE',
+      tier: !billingEnabled && !launchPlan ? 'ULTIMATE' : organization?.subscription?.subscriptionTier || 'FREE',
       // @ts-ignore
       role: organization?.users[0]?.role,
       // @ts-ignore
@@ -182,8 +182,8 @@ export class UsersController {
 
   @Get('/subscription/tiers')
   @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
-  async tiers() {
-    return this._stripeService.getPackages();
+  async tiers(@GetOrgFromRequest() organization: Organization) {
+    return this._stripeService.getPackages(organization.id);
   }
 
   @Post('/join-org')

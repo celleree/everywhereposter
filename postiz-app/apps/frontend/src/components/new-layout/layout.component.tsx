@@ -15,7 +15,7 @@ import clsx from 'clsx';
 import dynamic from 'next/dynamic';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
 import { CheckPayment } from '@gitroom/frontend/components/layout/check.payment';
 import { ToolTip } from '@gitroom/frontend/components/layout/top.tip';
@@ -41,6 +41,7 @@ import { OrganizationSelector } from '@gitroom/frontend/components/layout/organi
 import { StreakComponent } from '@gitroom/frontend/components/layout/streak.component';
 import { PreConditionComponent } from '@gitroom/frontend/components/layout/pre-condition.component';
 import { AttachToFeedbackIcon } from '@gitroom/frontend/components/new-layout/sentry.feedback.component';
+import { checkoutSelection } from '../billing/checkout-selection';
 import { FirstBillingComponent } from '@gitroom/frontend/components/billing/first.billing.component';
 
 const jakartaSans = Plus_Jakarta_Sans({
@@ -54,8 +55,11 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
 
   const { backendUrl, billingEnabled, isGeneral } = useVariables();
 
-  // Feedback icon component attaches Sentry feedback to a top-bar icon when DSN is present
+  const pathname = usePathname();
   const searchParams = useSearchParams();
+  const selection = pathname === '/billing' || pathname === '/billing/'
+    ? checkoutSelection(searchParams.get('plan'), searchParams.get('period'), searchParams.get('code'))
+    : undefined;
   const load = useCallback(async (path: string) => {
     return await (await fetch(path)).json();
   }, []);
@@ -96,7 +100,10 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
             >
               <div>{user?.admin ? <Impersonate /> : <div />}</div>
               {user.tier === 'FREE' && isGeneral && billingEnabled ? (
-                <FirstBillingComponent />
+                <FirstBillingComponent
+                  key={selection ? selection.offer + selection.period + (selection.promoCode || '') : 'default'}
+                  initialSelection={selection}
+                />
               ) : (
                 <>
                   <AnnouncementBanner />

@@ -250,11 +250,12 @@ jobs:
               results = data.get("testResults")
               require(isinstance(results, list) and results, "Missing Jest suite evidence")
               if group == "wallet":
-                  for key, expected in {"numTotalTestSuites": 19, "numPassedTestSuites": 19, "numTotalTests": 485, "numPassedTests": 485, "numFailedTests": 0, "numPendingTests": 0, "numTodoTests": 0, "numPendingTestSuites": 0}.items():
+                  wallet_cases = 486
+                  for key, expected in {"numTotalTestSuites": 19, "numPassedTestSuites": 19, "numTotalTests": wallet_cases, "numPassedTests": wallet_cases, "numFailedTests": 0, "numPendingTests": 0, "numTodoTests": 0, "numPendingTestSuites": 0}.items():
                       require(data.get(key) == expected, "Invalid wallet " + key)
                   require(len(results) == 19 and len({r["name"] for r in results}) == 19, "Invalid wallet suite inventory")
                   require(wallet_names is not None and len(wallet_names) == 19 and {r["name"].replace("\\", "/") for r in results} == wallet_names, "Wallet suites differ from candidate")
-                  require(sum(len(r.get("assertionResults", [])) for r in results) == 485, "Missing wallet assertion evidence")
+                  require(sum(len(r.get("assertionResults", [])) for r in results) == wallet_cases, "Missing wallet assertion evidence")
                   selected = results
               else:
                   names = {
@@ -274,7 +275,7 @@ jobs:
               for result in selected:
                   assertions = result.get("assertionResults")
                   require(result.get("status") == "passed" and isinstance(assertions, list) and assertions and all(a.get("status") == "passed" for a in assertions), "Required suite failed or skipped")
-                  expected_count = {"launch.permissions.spec.ts": 17, "media.controller.video-edit.spec.ts": 24, "studio-editor.integration.spec.ts": 21, "studio-storage.spec.ts": 7, "studio.review.workspace.spec.tsx": 6, "studio-bridge.spec.ts": 37, "studio-evidence.spec.ts": 13, "studio-director.spec.ts": 59, "studio-title-runtime.spec.ts": 2, "studio-caption-plan.spec.ts": 6, "composer.draft.recovery.spec.tsx": 49, "manage.modal.guided.publish.spec.tsx": 49, "publishing-submission.spec.ts": 15, "publishing-submission.postgres.spec.ts": 36}.get(result["name"].replace("\\", "/").rsplit("/", 1)[-1])
+                  expected_count = {"launch.permissions.spec.ts": 21, "media.controller.video-edit.spec.ts": 24, "studio-editor.integration.spec.ts": 21, "studio-storage.spec.ts": 7, "studio.review.workspace.spec.tsx": 6, "studio-bridge.spec.ts": 37, "studio-evidence.spec.ts": 13, "studio-director.spec.ts": 59, "studio-title-runtime.spec.ts": 2, "studio-caption-plan.spec.ts": 6, "composer.draft.recovery.spec.tsx": 49, "manage.modal.guided.publish.spec.tsx": 49, "publishing-submission.spec.ts": 15, "publishing-submission.postgres.spec.ts": 36}.get(result["name"].replace("\\", "/").rsplit("/", 1)[-1])
                   if expected_count is not None:
                       require(len(assertions) == expected_count, "Unexpected local editor assertion count")
 
@@ -463,7 +464,7 @@ jobs:
         env:
           BROWSER_SUITE: wallet
           EP_WALLET_BROWSER: '1'
-        run: pnpm exec playwright test prepaid-wallet.spec.ts --project=phone-chromium
+        run: pnpm exec playwright test prepaid-wallet.spec.ts pricing-checkout.spec.ts --project=phone-chromium
 
       - name: Run isolated Business Discovery Chromium regressions
         env:

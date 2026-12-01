@@ -139,7 +139,7 @@ export class SubscriptionService {
   /** Launch webhooks are wake-ups, not authority. Serialize the fresh provider
    * read with persistence (and lifetime claims), then reconcile the stored tier. */
   async reconcileLaunchSubscription(customerId: string, readCurrent: () => Promise<{
-    status: string; identifier: string; period: 'MONTHLY' | 'YEARLY'; cancelAt: number | null;
+    status: string; identifier: string; period: 'MONTHLY' | 'YEARLY'; cancelAt: number | null; totalChannels: number;
   } | null>) {
     if (!isBillingEnabled()) return;
     if (!this._transaction) throw new Error('Subscription mutation transaction is unavailable.');
@@ -153,7 +153,7 @@ export class SubscriptionService {
       if (current) {
         if (!['active', 'trialing', 'past_due'].includes(current.status)) throw new Error('Invalid Launch entitlement status.');
         const result = await this._subscriptionRepository.persistOrdinarySubscription(transaction,
-          current.status === 'trialing', current.identifier, customerId, 0, 'LAUNCH_V1', current.period, current.cancelAt, true);
+          current.status === 'trialing', current.identifier, customerId, current.totalChannels, 'LAUNCH_V1', current.period, current.cancelAt, true);
         return result.applied;
       }
       const result = await this._subscriptionRepository.deleteOrdinarySubscription(transaction, customerId, 'launch');

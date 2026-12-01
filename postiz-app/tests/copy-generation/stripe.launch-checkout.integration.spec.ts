@@ -27,9 +27,9 @@ const fixture = process.env.LAUNCH_CHECKOUT_TEST_DATABASE_URL;
   let sessions: Map<string, any>, keys: Map<string, any>, subscriptions: any[];
   const before = { BILLING_ENABLED: process.env.BILLING_ENABLED, FRONTEND_URL: process.env.FRONTEND_URL };
   const price = (period = 'MONTHLY') => ({ id: `price_${period}`, active: true, currency: 'usd',
-    type: 'recurring', billing_scheme: 'per_unit', unit_amount: period === 'MONTHLY' ? 900 : 9000,
-    recurring: { interval: period === 'MONTHLY' ? 'month' : 'year', interval_count: 1 },
-    lookup_key: `everywhereposter_launch_v1_${period.toLowerCase()}`, metadata: { plan_version: 'LAUNCH_V1' } });
+    type: 'recurring', billing_scheme: 'per_unit', unit_amount: period === 'MONTHLY' ? 2700 : 27000,
+    transform_quantity: null, recurring: { interval: period === 'MONTHLY' ? 'month' : 'year', interval_count: 1, usage_type: 'licensed' },
+    lookup_key: `everywhereposter_launch_v2_standard_${period.toLowerCase()}`, metadata: { plan_version: 'LAUNCH_V2' } });
   const deferred = () => {
     let resolve!: () => void;
     const promise = new Promise<void>(done => { resolve = done; });
@@ -65,7 +65,7 @@ const fixture = process.env.LAUNCH_CHECKOUT_TEST_DATABASE_URL;
   };
   const request = (service: StripeService, mode = 'hosted', period = 'MONTHLY') =>
     (service as any)[mode === 'hosted' ? 'subscribe' : 'embedded']('tracking', org, 'user_fixture',
-      { billing: 'LAUNCH_V1', period }, true);
+      { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period }, true);
   const attempts = () => clients[0].launchCheckoutAttempt.findMany({ where: { organizationId: org }, orderBy: { createdAt: 'asc' } });
 
   beforeAll(async () => {
@@ -309,7 +309,7 @@ const fixture = process.env.LAUNCH_CHECKOUT_TEST_DATABASE_URL;
 
   it('blocks an existing stored Launch subscription at embedded admission', async () => {
     await clients[0].subscription.create({ data: { organizationId: org, subscriptionTier: 'LAUNCH_V1', totalChannels: 0, period: 'MONTHLY' } });
-    await expect(request(setup().service, 'custom')).rejects.toThrow('Subscription');
+    await expect(request(setup().service, 'custom')).rejects.toThrow('retain their current offer');
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
@@ -319,7 +319,7 @@ const fixture = process.env.LAUNCH_CHECKOUT_TEST_DATABASE_URL;
       await clients[1].subscription.create({ data: { organizationId: org, subscriptionTier: 'LAUNCH_V1', totalChannels: 0, period: 'MONTHLY' } });
       return session;
     });
-    await expect(request(setup().service, 'custom')).rejects.toThrow('Subscription');
+    await expect(request(setup().service, 'custom')).rejects.toThrow('Subscription or canonical customer state changed');
     expect(mockCreate).toHaveBeenCalledTimes(1);
     expect((await attempts())[0].state).toBe('DISPATCHED');
   });

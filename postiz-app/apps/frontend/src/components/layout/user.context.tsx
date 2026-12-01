@@ -3,7 +3,8 @@
 import { createContext, FC, ReactNode, useContext } from 'react';
 import { User } from '@prisma/client';
 import {
-  pricing,
+  launchOfferForChannels,
+  planDetails,
   PricingInnerInterface,
 } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 export const UserContext = createContext<
@@ -36,7 +37,7 @@ export const ContextWrapper: FC<{
   const values = user
     ? {
         ...user,
-        tier: pricing[user.tier as keyof typeof pricing],
+        tier: planDetails(user.tier === 'LAUNCH_V1' ? launchOfferForChannels(user.totalChannels) ?? user.tier : user.tier),
       }
     : ({} as any);
   return <UserContext.Provider value={values}>{children}</UserContext.Provider>;

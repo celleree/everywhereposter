@@ -783,6 +783,22 @@ describe('Launch webhook status authority', () => {
   };
   const history = (...events: any[]) => mockLaunchHistory.mockResolvedValue({ data: events.map(e => e.data.object), has_more: false });
 
+  it.each([['standard', 2700, 5], ['team', 3700, 10], ['pro', 4600, 30], ['ultimate', 9400, 100]] as const)(
+    'persists the verified %s price allowance on delivery and replay', async (name, cents, channels) => {
+      const h = harness(null);
+      const e = event('active');
+      e.data.object.metadata.launchOffer = 'LAUNCH_' + name.toUpperCase();
+      Object.assign(e.data.object.items.data[0].price, { unit_amount: cents, transform_quantity: null, recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' }, metadata: { plan_version: 'LAUNCH_V2' },
+        lookup_key: 'everywhereposter_launch_v2_' + name + '_monthly' });
+      history(e);
+      await h.stripe.createSubscription(e);
+      await h.stripe.updateSubscription(e);
+      expect(h.getSubscription()).toMatchObject({ subscriptionTier: 'LAUNCH_V1', totalChannels: channels });
+      e.data.object.metadata.launchOffer = name === 'team' ? 'LAUNCH_STANDARD' : 'LAUNCH_TEAM';
+      await expect(h.stripe.updateSubscription(e)).rejects.toThrow('approved launch price');
+      expect(h.getSubscription()?.totalChannels).toBe(channels);
+    });
+
   it.each(['unpaid', 'paused', 'incomplete_expired'])('revokes %s access and converges on duplicate delivery', async status => {
     const h = harness(); const e = event(status); history(e);
     await h.stripe.updateSubscription(e); await h.stripe.updateSubscription(e);

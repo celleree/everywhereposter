@@ -195,7 +195,10 @@ describe('Facebook Login Instagram User credential lifecycle', () => {
         update: jest.fn().mockImplementation(async (value) => value.data),
       };
       const repository = new IntegrationRepository(
-        { model: { integration: model } } as any,
+        { model: { $transaction: (write: Function) => write({
+        $queryRaw: jest.fn(), subscription: { findFirst: async () => null },
+        integration: model, post: { updateMany: jest.fn() }
+      }) } } as any,
         { model: { post: { updateMany: jest.fn() } } } as any,
         {} as any,
         {} as any,

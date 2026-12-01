@@ -54,7 +54,10 @@ function selection(existing = true, platform = 'youtube') {
   const posts = { updateMany: jest.fn(async ({ where, data }: any) => {
     if (where.integrationId === scheduled.integrationId) Object.assign(scheduled, data); return { count: 0 };
   }) };
-  const repository = new IntegrationRepository({ model: { integration: model } } as any, { model: { post: posts } } as any,
+  const repository = new IntegrationRepository({ model: { $transaction: (write: Function) => write({
+        $queryRaw: jest.fn(), subscription: { findFirst: async () => null },
+        integration: model, post: posts
+      }) } } as any, { model: { post: posts } } as any,
     {} as any, {} as any, {} as any, {} as any, {} as any);
   const get = jest.spyOn(repository, 'getIntegrationById').mockImplementation(async (org) => org === 'org' ? pending : null as any);
   const cleanup = jest.spyOn(repository, 'checkForDeletedOnceAndUpdate').mockResolvedValue(undefined as any);

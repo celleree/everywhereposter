@@ -1,3 +1,4 @@
+import { IntegrationRepository } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.repository';
 import { SubscriptionRepository } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.repository';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
 jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
@@ -24,6 +25,21 @@ const fixtureUrl = process.env.LAUNCH_ENTITLEMENT_TEST_DATABASE_URL;
     name: 'Offline launch entitlement fixture',
     ...(tier ? { subscription: { create: { subscriptionTier: tier as any, period: 'MONTHLY', totalChannels: 0 } } } : {}),
   } });
+  it('serializes competing connects and enables at the final slot while allowing an existing account to reconnect', async () => {
+    const org = await createOrg('LAUNCH_V1');
+    await db.subscription.update({ where: { organizationId: org.id }, data: { totalChannels: 5 } });
+    const repo = { model: db } as any;
+    const channels = new IntegrationRepository(repo, repo, repo, repo, repo, repo, repo);
+    const connect = (id: string) => channels.createOrUpdateIntegration(undefined, false, org.id, id, undefined, 'social', id, 'test', 'fixture');
+    for (const id of ['one', 'two', 'three', 'four']) await connect(id);
+    const saved = await connect('saved');
+    await channels.disableChannel(org.id, saved.id);
+    const competing = await Promise.allSettled([connect('new'), channels.enableChannel(org.id, saved.id)]);
+    expect(competing.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(competing.find(result => result.status === 'rejected')).toMatchObject({ reason: { message: expect.stringContaining('account limit') } });
+    await connect('one');
+    expect(await db.integration.count({ where: { organizationId: org.id, disabled: false, deletedAt: null } })).toBe(5);
+  });
   const addMember = async (org: string, role: 'SUPERADMIN' | 'ADMIN', disabled: boolean, createdAt: Date) =>
     db.userOrganization.create({ data: { organization: { connect: { id: org } }, role, disabled, createdAt,
       user: { create: { email: randomUUID() + '@fixture.invalid', providerName: 'LOCAL', timezone: 0 } },
@@ -85,7 +101,7 @@ const fixtureUrl = process.env.LAUNCH_ENTITLEMENT_TEST_DATABASE_URL;
       const ready = new Promise<void>(resolve => { entered = resolve; });
       const grant = service.reconcileLaunchSubscription(customer, async () => {
         entered(); await held;
-        return { status: 'active', identifier: 'current', period: 'MONTHLY', cancelAt: 2000000000 };
+        return { status: 'active', identifier: 'current', totalChannels: 0, period: 'MONTHLY', cancelAt: 2000000000 };
       });
       await ready;
       const revokeRead = jest.fn(async () => null);
@@ -100,7 +116,7 @@ const fixtureUrl = process.env.LAUNCH_ENTITLEMENT_TEST_DATABASE_URL;
       expect(await subscriptions.getSubscription(org.id)).toBeNull();
       expect((await db.organization.findUnique({ where: { id: org.id } }))?.isTrailing).toBe(false);
       expect(owners.disableOrEnableNonSuperAdminUsers).toHaveBeenCalledWith(org.id, true);
-      const recovered = { status: 'trialing', identifier: 'recovered', period: 'MONTHLY' as const, cancelAt: 2000000000 };
+      const recovered = { status: 'trialing', identifier: 'recovered', totalChannels: 0, period: 'MONTHLY' as const, cancelAt: 2000000000 };
       await service.reconcileLaunchSubscription(customer, async () => recovered);
       expect(await subscriptions.getSubscription(org.id)).toMatchObject({ subscriptionTier: 'LAUNCH_V1', cancelAt: new Date(2000000000000) });
       expect(owners.enforceSingleEnabledOwner).toHaveBeenCalledWith(org.id);
