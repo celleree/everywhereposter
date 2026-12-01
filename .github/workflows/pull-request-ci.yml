@@ -464,7 +464,7 @@ jobs:
         env:
           BROWSER_SUITE: wallet
           EP_WALLET_BROWSER: '1'
-        run: pnpm exec playwright test prepaid-wallet.spec.ts --project=phone-chromium
+        run: pnpm exec playwright test prepaid-wallet.spec.ts pricing-checkout.spec.ts --project=phone-chromium
 
       - name: Run isolated Business Discovery Chromium regressions
         env:

@@ -1,3 +1,4 @@
+import { checkoutSelection } from '@gitroom/frontend/components/billing/checkout-selection';
 import { StripeService } from '@gitroom/nestjs-libraries/services/stripe.service';
 import { channelAllowance, planDetails, pricing, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 
@@ -25,6 +26,18 @@ jest.mock('stripe', () => ({ __esModule: true, default: jest.fn(() => ({
 const offers = [
   ['LAUNCH_STANDARD', 27, 5], ['LAUNCH_TEAM', 37, 10], ['LAUNCH_PRO', 46, 30], ['LAUNCH_ULTIMATE', 94, 100],
 ] as const;
+it('maps public pricing links only to offered plans and monthly or yearly billing', () => {
+  for (const [offer] of offers) {
+    const plan = offer.slice('LAUNCH_'.length).toLowerCase();
+    expect(checkoutSelection(plan, 'monthly')).toEqual({ offer, period: 'MONTHLY' });
+    expect(checkoutSelection(plan, 'yearly')).toEqual({ offer, period: 'YEARLY' });
+  }
+  expect(checkoutSelection('legacy', 'monthly')).toBeUndefined();
+  expect(checkoutSelection('pro', 'weekly')).toBeUndefined();
+  expect(checkoutSelection(undefined, 'yearly')).toBeUndefined();
+  expect(checkoutSelection('pro', undefined)).toBeUndefined();
+});
+
 const validPrice = (period = 'MONTHLY', offer: string | null = 'LAUNCH_STANDARD') => {
   const version = offer ? 'v2_' + offer.slice(7).toLowerCase() : 'v1';
   const lookup_key = 'everywhereposter_launch_' + version + '_' + period.toLowerCase();

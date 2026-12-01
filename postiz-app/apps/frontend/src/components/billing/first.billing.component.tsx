@@ -2,6 +2,7 @@
 
 import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
+import type { CheckoutSelection } from './checkout-selection';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 import { loadStripe, Stripe } from '@stripe/stripe-js';
@@ -47,13 +48,13 @@ const EmbeddedBilling = dynamic(
   }
 );
 
-export const FirstBillingComponent = () => {
+export const FirstBillingComponent = ({ initialSelection }: { initialSelection?: CheckoutSelection }) => {
   const { stripeClient } = useVariables();
   const user = useUser();
   const dub = useDubClickId();
   const [stripe, setStripe] = useState<null | Promise<Stripe>>(null);
-  const [tier, setTier] = useState<string>('LAUNCH_STANDARD');
-  const [period, setPeriod] = useState('MONTHLY');
+  const [tier, setTier] = useState<string>(initialSelection?.offer ?? 'LAUNCH_STANDARD');
+  const [period, setPeriod] = useState<CheckoutSelection['period']>(initialSelection?.period ?? 'MONTHLY');
   const fetch = useFetch();
   const modals = useModals();
   const t = useT();
