@@ -55,6 +55,9 @@ export const FirstBillingComponent = ({ initialSelection }: { initialSelection?:
   const [stripe, setStripe] = useState<null | Promise<Stripe>>(null);
   const [tier, setTier] = useState<string>(initialSelection?.offer ?? 'LAUNCH_STANDARD');
   const [period, setPeriod] = useState<CheckoutSelection['period']>(initialSelection?.period ?? 'MONTHLY');
+  const [promoCodeInput, setPromoCodeInput] = useState(initialSelection?.promoCode ?? '');
+  const [promoCode, setPromoCode] = useState(initialSelection?.promoCode === 'PLANQUIZ15' ? 'PLANQUIZ15' : '');
+  const [promoMessage, setPromoMessage] = useState(initialSelection?.promoCode === 'PLANQUIZ15' ? 'Offer code applied.' : '');
   const fetch = useFetch();
   const modals = useModals();
   const t = useT();
@@ -71,6 +74,7 @@ export const FirstBillingComponent = ({ initialSelection }: { initialSelection?:
       body: JSON.stringify({
         ...billingSelection(tier),
         period,
+        ...(promoCode ? { promoCode } : {}),
         ...(datafast_visitor_id && datafast_session_id ? { datafast_visitor_id, datafast_session_id } : {}),
         ...(dub ? { dub } : {}),
       }),
@@ -78,7 +82,7 @@ export const FirstBillingComponent = ({ initialSelection }: { initialSelection?:
     const checkout = await response.json();
     if (!response.ok || !checkout.client_secret) throw new Error('Checkout is unavailable for this selection.');
     return checkout;
-  }, [fetch, tier, period, datafast_visitor_id, datafast_session_id, dub]);
+  }, [fetch, tier, period, promoCode, datafast_visitor_id, datafast_session_id, dub]);
 
   const showYouTube = () => {
     modals.openModal({
@@ -89,7 +93,7 @@ export const FirstBillingComponent = ({ initialSelection }: { initialSelection?:
   };
 
   const { data, error, isValidating, mutate: retryCheckout } = useSWR(
-    user?.orgId ? ['launch-checkout', user.orgId, tier, period] : null,
+    user?.orgId ? ['launch-checkout', user.orgId, tier, period, promoCode] : null,
     loadCheckout,
     {
       revalidateOnFocus: false,
@@ -197,6 +201,28 @@ export const FirstBillingComponent = ({ initialSelection }: { initialSelection?:
           ) : (
             <LoadingComponent />
           )}
+          <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const normalized = promoCodeInput.trim().toUpperCase();
+            if (!normalized) {
+              setPromoCode('');
+              setPromoMessage('Offer code removed.');
+            } else if (normalized === 'PLANQUIZ15') {
+              setPromoCode(normalized);
+              setPromoMessage('Offer code applied.');
+            } else {
+              setPromoMessage('That offer code is not valid. Your current checkout selection has not changed.');
+            }
+          }}>
+            <label className="flex flex-col gap-1 text-sm" htmlFor="launch-offer-code">
+              Offer code
+              <input id="launch-offer-code" autoComplete="off" maxLength={64} value={promoCodeInput}
+                onChange={(event) => setPromoCodeInput(event.target.value)}
+                className="rounded border border-newColColor bg-transparent px-3 py-2" />
+            </label>
+            <button type="submit" className="rounded border border-newColColor px-3 py-2">Apply</button>
+            {promoMessage && <span role="status" className="text-sm">{promoMessage}</span>}
+          </form>
         </div>
         <div className="flex flex-col ps-[40px] tablet:!ps-[0] border-l border-newColColor py-[40px] mobile:!pt-[24px] tablet:border-none tablet:pb-0">
           <div className="top-[20px] sticky">

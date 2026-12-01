@@ -1,5 +1,5 @@
 import Stripe from 'stripe';
-import { ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { LaunchCheckoutAttempt, Organization, Prisma, User } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
@@ -20,6 +20,7 @@ const launchRequestOptions = { timeout: 10000, maxNetworkRetries: 0 };
 // request latency/clock margin; an empty list never releases an uncertain POST.
 const launchRetryWindowMs = 23 * 60 * 60 * 1000;
 const launchCheckoutOwner = 'everywhereposter-launch-v1';
+const launchQuizCouponId = 'ep_plan_quiz_15_once';
 const canonicalJson = (value: any): string => JSON.stringify(value, (_key, item) =>
   item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
@@ -61,6 +62,32 @@ export class StripeService {
           (body.launchOffer ? launchOfferForChannels(current.totalChannels) === body.launchOffer : current.totalChannels === 0);
         if (!validCohort) throw new ForbiddenException('Existing subscriptions retain their current offer');
       }
+    }
+    if (body.promoCode !== undefined && body.promoCode !== '' &&
+        (body.billing !== 'LAUNCH_V1' || !body.launchOffer || current)) {
+      throw new ForbiddenException('This offer code is only available for a first Launch purchase');
+    }
+  }
+
+  private normalizedLaunchPromoCode(value?: string) {
+    if (value === undefined || value.trim() === '') return undefined;
+    const normalized = value.trim().toUpperCase();
+    if (normalized !== 'PLANQUIZ15') throw new BadRequestException('Offer code is invalid');
+    return normalized;
+  }
+
+  private async assertLaunchQuizCoupon(price: Stripe.Price) {
+    let coupon: Stripe.Coupon;
+    try {
+      coupon = await stripe.coupons.retrieve(launchQuizCouponId, { expand: ['applies_to'] }, launchRequestOptions);
+    } catch (_error) {
+      throw new ServiceUnavailableException('The approved offer code is not configured');
+    }
+    const productIds = coupon.applies_to?.products || [];
+    if (!coupon.valid || coupon.id !== launchQuizCouponId || coupon.percent_off !== 15 ||
+        coupon.amount_off !== null || coupon.duration !== 'once' || coupon.duration_in_months !== null ||
+        !productIds.includes(providerId(price.product) || '')) {
+      throw new ServiceUnavailableException('The approved offer code is not configured');
     }
   }
 
@@ -237,6 +264,7 @@ export class StripeService {
 
   private launchParameters(id: string, mode: 'hosted' | 'custom', customer: string,
     price: string, body: BillingSubscribeDto, userId: string, ud: string, allowTrial: boolean) {
+    const { promoCode: _promoCode, ...subscriptionMetadata } = body;
     const isUtm = body.utm ? `&utm_source=${body.utm}` : '';
     const success = process.env['FRONTEND_URL'] + `/launches?onboarding=true&check=${id}${isUtm}`;
     // JSON round-trip drops absent tracking fields before persisting/fingerprinting.
@@ -245,10 +273,12 @@ export class StripeService {
       ...(mode === 'custom' ? { return_url: success } : {
         success_url: success, cancel_url: process.env['FRONTEND_URL'] + `/billing?cancel=true${isUtm}`,
       }),
-      payment_method_collection: 'always', payment_method_types: ['card'], allow_promotion_codes: false,
+      payment_method_collection: 'always', payment_method_types: ['card'],
+      ...(!this.normalizedLaunchPromoCode(body.promoCode) ? { allow_promotion_codes: false } : {}),
       line_items: [{ price, quantity: 1 }],
+      ...(this.normalizedLaunchPromoCode(body.promoCode) ? { discounts: [{ coupon: launchQuizCouponId }] } : {}),
       subscription_data: { ...(allowTrial ? { trial_period_days: 7 } : {}),
-        metadata: { ...body, service: 'gitroom', billing: 'LAUNCH_V1', userId, uniqueId: id, ud } },
+        metadata: { ...subscriptionMetadata, service: 'gitroom', billing: 'LAUNCH_V1', userId, uniqueId: id, ud } },
       metadata: { service: launchCheckoutOwner, launchAttemptId: id,
         ...(body.datafast_session_id && body.datafast_visitor_id ? {
           datafast_session_id: body.datafast_session_id, datafast_visitor_id: body.datafast_visitor_id,
@@ -304,6 +334,7 @@ export class StripeService {
     const session = await stripe.checkout.sessions.retrieve(id, { expand: ['line_items.data.price'] }, launchRequestOptions);
     const params = this.launchParametersFor(attempt);
     const period = params.subscription_data?.metadata?.period as 'MONTHLY' | 'YEARLY';
+    const hasExpectedCoupon = !!params.discounts?.some(discount => discount.coupon === launchQuizCouponId);
     const items = session.line_items;
     if (session.id !== id || (attempt.sessionId && session.id !== attempt.sessionId) ||
         session.mode !== 'subscription' || providerId(session.customer) !== attempt.customerId ||
@@ -313,10 +344,17 @@ export class StripeService {
         !['MONTHLY', 'YEARLY'].includes(period) || !['open', 'complete', 'expired'].includes(session.status || '') ||
         !items || items.has_more !== false || items.data.length !== 1 || items.data[0].quantity !== 1 ||
         !items.data[0].price || items.data[0].price.id !== params.line_items?.[0].price ||
-        !this.validLaunchPrice(items.data[0].price, period, params.subscription_data?.metadata?.launchOffer as string | undefined) || ![false, null].includes(session.allow_promotion_codes) ||
+        !this.validLaunchPrice(items.data[0].price, period, params.subscription_data?.metadata?.launchOffer as string | undefined) ||
+        (hasExpectedCoupon ? session.allow_promotion_codes !== undefined && session.allow_promotion_codes !== null
+          : ![false, null].includes(session.allow_promotion_codes)) ||
         session.payment_method_collection !== 'always' || session.payment_method_types.length !== 1 ||
         session.payment_method_types[0] !== 'card' || !this.hasNoCheckoutRecovery(session)) {
       throw new ConflictException('Checkout does not match its approved immutable request');
+    }
+    const discounts = session.discounts || [];
+    if ((hasExpectedCoupon && (discounts.length !== 1 || providerId(discounts[0]?.coupon) !== launchQuizCouponId)) ||
+        (!hasExpectedCoupon && discounts.length !== 0)) {
+      throw new ConflictException('Checkout discount does not match its approved immutable request');
     }
     return session;
   }
@@ -340,7 +378,9 @@ export class StripeService {
   private async launchCheckout(mode: 'hosted' | 'custom', ud: string, organizationId: string,
     userId: string, body: BillingSubscribeDto, allowTrial: boolean) {
     await this.assertSaleEligible(organizationId, body);
+    const promoCode = this.normalizedLaunchPromoCode(body.promoCode);
     const price = await this.launchPrice(body.period, body.launchOffer, true);
+    if (promoCode) await this.assertLaunchQuizCoupon(price);
     const binding = await this.launchCustomer(organizationId, userId);
     if (allowTrial && !binding.allowTrial) throw new ConflictException('Trial eligibility changed; refresh billing');
     for (let round = 0; round < 2; round++) {
@@ -388,7 +428,8 @@ export class StripeService {
         }
         this.assertNoLiveSubscriptions(subscriptions, binding.customer);
         const sameSelection = saved.subscription_data?.metadata?.period === body.period &&
-          saved.subscription_data?.metadata?.launchOffer === body.launchOffer;
+          saved.subscription_data?.metadata?.launchOffer === body.launchOffer &&
+          Boolean(saved.discounts?.some(discount => discount.coupon === launchQuizCouponId)) === Boolean(promoCode);
         if (attempt.state === 'SETTLEMENT_PENDING' || saved.ui_mode !== mode ||
             Boolean(saved.subscription_data?.trial_period_days) !== allowTrial ||
             (sameSelection && saved.line_items?.[0].price !== price.id)) {

@@ -58,7 +58,7 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const selection = pathname === '/billing' || pathname === '/billing/'
-    ? checkoutSelection(searchParams.get('plan'), searchParams.get('period'))
+    ? checkoutSelection(searchParams.get('plan'), searchParams.get('period'), searchParams.get('code'))
     : undefined;
   const load = useCallback(async (path: string) => {
     return await (await fetch(path)).json();
@@ -101,7 +101,7 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
               <div>{user?.admin ? <Impersonate /> : <div />}</div>
               {user.tier === 'FREE' && isGeneral && billingEnabled ? (
                 <FirstBillingComponent
-                  key={selection ? selection.offer + selection.period : 'default'}
+                  key={selection ? selection.offer + selection.period + (selection.promoCode || '') : 'default'}
                   initialSelection={selection}
                 />
               ) : (

@@ -1,6 +1,8 @@
 import { checkoutSelection } from '@gitroom/frontend/components/billing/checkout-selection';
 import { StripeService } from '@gitroom/nestjs-libraries/services/stripe.service';
 import { channelAllowance, planDetails, pricing, purchasePlans } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { validateSync } from 'class-validator';
+import { BillingSubscribeDto } from '@gitroom/nestjs-libraries/dtos/billing/billing.subscribe.dto';
 
 jest.mock('@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service', () => ({ SubscriptionService: class {} }));
 jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.service', () => ({ OrganizationService: class {} }));
@@ -12,6 +14,7 @@ const mockProducts = jest.fn();
 const mockPriceCreate = jest.fn();
 const mockCheckout = jest.fn();
 const mockPromo = jest.fn();
+const mockCouponRetrieve = jest.fn();
 const mockSubscriptions = jest.fn(), mockSubscriptionUpdate = jest.fn();
 const mockSessions = jest.fn(), mockRetrieve = jest.fn(), mockExpire = jest.fn(), mockCustomerCreate = jest.fn();
 let sessions: Map<string, any>;
@@ -20,6 +23,7 @@ jest.mock('stripe', () => ({ __esModule: true, default: jest.fn(() => ({
   products: { list: (...args: any[]) => mockProducts(...args), create: (...args: any[]) => mockProducts(...args) },
   subscriptions: { list: (...args: any[]) => mockSubscriptions(...args), update: (...args: any[]) => mockSubscriptionUpdate(...args) },
   customers: { update: jest.fn(), create: (...args: any[]) => mockCustomerCreate(...args) }, promotionCodes: { list: (...args: any[]) => mockPromo(...args) },
+  coupons: { retrieve: (...args: any[]) => mockCouponRetrieve(...args) },
   checkout: { sessions: { create: (...args: any[]) => mockCheckout(...args), list: (...args: any[]) => mockSessions(...args),
     retrieve: (...args: any[]) => mockRetrieve(...args), expire: (...args: any[]) => mockExpire(...args) } },
 })) }));
@@ -33,9 +37,20 @@ it('maps public pricing links only to offered plans and monthly or yearly billin
     expect(checkoutSelection(plan, 'yearly')).toEqual({ offer, period: 'YEARLY' });
   }
   expect(checkoutSelection('legacy', 'monthly')).toBeUndefined();
+  expect(checkoutSelection('pro', 'monthly', ' planquiz15 ')).toEqual({ offer: 'LAUNCH_PRO', period: 'MONTHLY', promoCode: 'PLANQUIZ15' });
   expect(checkoutSelection('pro', 'weekly')).toBeUndefined();
   expect(checkoutSelection(undefined, 'yearly')).toBeUndefined();
   expect(checkoutSelection('pro', undefined)).toBeUndefined();
+});
+
+it('validates only the public quiz offer code at the billing DTO boundary', () => {
+  const dto = (promoCode: string) => Object.assign(new BillingSubscribeDto(), {
+    billing: 'LAUNCH_V1', period: 'MONTHLY', launchOffer: 'LAUNCH_STANDARD', promoCode,
+  });
+  expect(validateSync(dto('PLANQUIZ15'))).toHaveLength(0);
+  expect(validateSync(dto('planquiz15'))).toHaveLength(0);
+  expect(validateSync(dto('OTHER')).length).toBeGreaterThan(0);
+  expect(validateSync(dto(' PLANQUIZ15 '))).toHaveLength(0);
 });
 
 const validPrice = (period = 'MONTHLY', offer: string | null = 'LAUNCH_STANDARD') => {
@@ -45,7 +60,7 @@ const validPrice = (period = 'MONTHLY', offer: string | null = 'LAUNCH_STANDARD'
   return { id: 'price_' + lookup_key, active: true, currency: 'usd', type: 'recurring', billing_scheme: 'per_unit',
     unit_amount: monthly * (period === 'MONTHLY' ? 100 : 1000),
     transform_quantity: null, recurring: { interval: period === 'MONTHLY' ? 'month' : 'year', interval_count: 1, usage_type: 'licensed' },
-    lookup_key, metadata: { plan_version: offer ? 'LAUNCH_V2' : 'LAUNCH_V1' } };
+    lookup_key, product: 'prod_launch', metadata: { plan_version: offer ? 'LAUNCH_V2' : 'LAUNCH_V1' } };
 };
 const harness = (tier?: string, totalChannels = 0) => {
   // A small service-port fake; real row locks, constraints and CAS are covered
@@ -89,12 +104,15 @@ beforeEach(() => {
   process.env.BILLING_ENABLED = 'true';
   sessions = new Map();
   mockPrices.mockResolvedValue({ data: [validPrice()] });
+  mockCouponRetrieve.mockResolvedValue({ id: 'ep_plan_quiz_15_once', valid: true, percent_off: 15,
+    amount_off: null, duration: 'once', duration_in_months: null, applies_to: { products: ['prod_launch'] } });
   mockSubscriptions.mockResolvedValue({ data: [], has_more: false });
   mockSessions.mockImplementation(async () => ({ data: [...sessions.values()], has_more: false }));
   mockRetrieve.mockImplementation(async id => ({ ...sessions.get(id) }));
   mockCheckout.mockImplementation(async params => {
     const id = `cs_fixture_${sessions.size + 1}`;
     const session = { ...params, id, status: 'open', subscription: null, after_expiration: null,
+      discounts: (params.discounts || []).map((discount: any) => ({ coupon: discount.coupon })),
       line_items: { data: [{ price: validPrice(params.subscription_data.metadata.period, params.subscription_data.metadata.launchOffer ?? null), quantity: 1 }], has_more: false },
       url: `https://checkout.stripe.com/c/pay/${id}`, client_secret: `${id}_secret` };
     sessions.set(id, session);
@@ -173,6 +191,8 @@ it.each(['subscribe', 'embedded'].flatMap(method => ['MONTHLY', 'YEARLY'].flatMa
     allow_promotion_codes: false, subscription_data: { metadata: { billing: 'LAUNCH_V1' } },
     line_items: [{ price: validPrice(period).id, quantity: 1 }] });
   const payload = mockCheckout.mock.calls[0][0];
+  expect(payload).not.toHaveProperty('discounts');
+  expect(mockCouponRetrieve).not.toHaveBeenCalled();
   if (eligible) expect(payload.subscription_data.trial_period_days).toBe(7);
   else expect(payload.subscription_data).not.toHaveProperty('trial_period_days');
   if (method === 'embedded') expect(payload.ui_mode).toBe('custom');
@@ -182,8 +202,39 @@ it.each(['subscribe', 'embedded'].flatMap(method => ['MONTHLY', 'YEARLY'].flatMa
     idempotencyKey: `launch-checkout:${payload.client_reference_id}` });
 });
 
-const launch = (service: StripeService, method = 'subscribe', period = 'MONTHLY') =>
-  (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period }, true);
+const launch = (service: StripeService, method = 'subscribe', period = 'MONTHLY', promoCode?: string) =>
+  (service as any)[method]('track', 'org_fixture', 'user', { billing: 'LAUNCH_V1', launchOffer: 'LAUNCH_STANDARD', period, promoCode }, true);
+
+it.each(['subscribe', 'embedded'].flatMap(method => ['MONTHLY', 'YEARLY'].map(period => [method, period])))
+  ('applies only the validated one-time Launch coupon to %s %s checkout', async (method, period) => {
+    const { service } = harness();
+    mockPrices.mockResolvedValue({ data: [validPrice(period as string)] });
+    await launch(service, method as string, period as string, ' planquiz15 ');
+    const [params] = mockCheckout.mock.calls[0];
+    expect(params).not.toHaveProperty('allow_promotion_codes');
+    expect(params.discounts).toEqual([{ coupon: 'ep_plan_quiz_15_once' }]);
+    expect(params.subscription_data.metadata).not.toHaveProperty('promoCode');
+    expect(mockCouponRetrieve).toHaveBeenCalledWith('ep_plan_quiz_15_once', { expand: ['applies_to'] }, expect.anything());
+  });
+
+it('fails closed if the fixed coupon is invalid or not Launch scoped', async () => {
+  const { service } = harness();
+  mockCouponRetrieve.mockResolvedValueOnce({ id: 'ep_plan_quiz_15_once', valid: true, percent_off: 15,
+    amount_off: null, duration: 'repeating', duration_in_months: 1, applies_to: { products: ['prod_launch'] } });
+  await expect(launch(service, 'subscribe', 'MONTHLY', 'PLANQUIZ15')).rejects.toThrow('not configured');
+  expect(mockCheckout).not.toHaveBeenCalled();
+  mockCouponRetrieve.mockResolvedValueOnce({ id: 'ep_plan_quiz_15_once', valid: true, percent_off: 15,
+    amount_off: null, duration: 'once', duration_in_months: null, applies_to: { products: ['prod_other'] } });
+  await expect(launch(service, 'subscribe', 'MONTHLY', 'PLANQUIZ15')).rejects.toThrow('not configured');
+  expect(mockCheckout).not.toHaveBeenCalled();
+});
+
+it('rejects unsupported offer codes before creating checkout', async () => {
+  const { service } = harness();
+  await expect(launch(service, 'subscribe', 'MONTHLY', 'OTHER')).rejects.toThrow('Offer code is invalid');
+  expect(mockCouponRetrieve).not.toHaveBeenCalled();
+  expect(mockCheckout).not.toHaveBeenCalled();
+});
 
 it.each(['subscribe', 'embedded'])('reuses one verified matching %s session without storing a client secret', async method => {
   const { service, attempts } = harness();
@@ -193,6 +244,25 @@ it.each(['subscribe', 'embedded'])('reuses one verified matching %s session with
   expect(attempts).toHaveLength(1);
   expect(attempts[0]).toMatchObject({ state: 'OPEN', sessionId: 'cs_fixture_1', leaseToken: null });
   expect(JSON.stringify(attempts)).not.toContain('client_secret');
+});
+
+it.each(['subscribe', 'embedded'])('reuses the same normalized %s offer-code checkout and replaces it when cleared', async method => {
+  const { service, attempts } = harness();
+  const first = await launch(service, method, 'MONTHLY', 'PLANQUIZ15');
+  expect(await launch(service, method, 'MONTHLY', ' planquiz15 ')).toEqual(first);
+  expect(mockCheckout).toHaveBeenCalledTimes(1);
+  await launch(service, method);
+  expect(mockExpire).toHaveBeenCalledTimes(1);
+  expect(mockCheckout).toHaveBeenCalledTimes(2);
+  expect(mockCheckout.mock.calls[1][0]).not.toHaveProperty('discounts');
+  expect(attempts.map(attempt => attempt.state)).toEqual(['CLOSED', 'OPEN']);
+});
+
+it('rejects a discounted session if Stripe returns an unexpected promotion-code setting or discount', async () => {
+  const { service } = harness();
+  await launch(service, 'subscribe', 'MONTHLY', 'PLANQUIZ15');
+  sessions.get('cs_fixture_1').allow_promotion_codes = false;
+  await expect(launch(service, 'subscribe', 'MONTHLY', 'PLANQUIZ15')).rejects.toThrow();
 });
 
 it('refuses a hosted/embedded mismatch without creating or expiring another session', async () => {

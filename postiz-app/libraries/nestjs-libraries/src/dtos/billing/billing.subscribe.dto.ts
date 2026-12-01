@@ -1,4 +1,4 @@
-import { IsIn, ValidateIf } from 'class-validator';
+import { IsIn, IsString, MaxLength, Matches, ValidateIf } from 'class-validator';
 
 import { launchOffers, type LaunchOffer } from '../../database/prisma/subscriptions/pricing';
 
@@ -12,6 +12,12 @@ export class BillingSubscribeDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsIn(Object.keys(launchOffers))
   launchOffer?: LaunchOffer;
+
+  @ValidateIf((_object, value) => value !== undefined && value !== '')
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^\s*PLANQUIZ15\s*$/i)
+  promoCode?: string;
 
   utm: string;
 
