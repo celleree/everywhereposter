@@ -1,0 +1,21 @@
+# Single-server publishing maintenance
+
+This companion runs alongside the unchanged 478e1423 and cef75340 images. It requires one publishing worker process, a persistent local state directory, and a dedicated Nginx gateway covering every HTTP route into the application. The gateway can serve the outage notice while the application is offline.
+
+## Maintenance sequence
+
+1. In a prepared installation the gateway reads the state directory read-only. The worker starts held and announces a new random epoch. Only the release owner can grant that epoch a permit. Each new worker needs a fresh explicit release decision.
+2. Removing the shared permit durably requests a hold. New requests at configured listeners receive HTTP 503, a retry interval and a notice that already-scheduled posts will resume. Retire the old gateway worker generation and observe its clean exit. Already-admitted HTTP requests can finish. The gateway must have its immutable reviewed configuration, a persistent notice-level master log, unlimited graceful shutdown time, and a single owner for reloads. Verify the notice at every ingress before and after retirement. A timeout leaves the hold in place.
+3. The companion stops polling provider queues and waits for their native Temporal worker runs. The main queue stays available to save provider results. For each observed publication or comment, the companion checks the same workflow run for the matching activity completion, attempt, serialized provider response, and an acknowledged application update for the corresponding local post and provider ID. It then drains main and closes the worker. Sleeping workflows and tasks queued for providers remain in Temporal.
+4. An ambiguous provider response, retry with unknown prior outcome, or unclean worker exit retains a persistent active claim. A replacement refuses to publish with this claim present. Reconciliation requires evidence from the provider and application. A stopped poller by itself is insufficient evidence to clear the claim.
+5. The release owner keeps admission closed across the backup, restore rehearsal, migration and image change. Opening requires independently verified application health and a worker fallback compatible with existing and newly advanced histories. A web rollback alone cannot satisfy the worker check.
+
+The in-memory delivery ledger and history lookups are bounded to the lifetime of this release worker. Use requires retained workflow histories for that window. The coordinator must separately account for other producers, plugins, open database transactions and already-running workers. A crash requires independent reconciliation even if the provider ultimately returns success. The control directory must be exclusively writable by the trusted release owner and worker, traversable by Nginx, and on durable local storage. Its operator-owned regular `format` file contains `everywhereposter-maintenance-v1` followed by one newline. Its `open` permit contains only the selected worker epoch and a newline. Mount the directory as a unit so atomic changes are visible.
+
+## Isolated verification
+
+On the bound Ubuntu development engine with the cached image IDs, run `python3 -B scripts/maintenance-hold/test/rehearse.py`. It uses a new internal network, synthetic PostgreSQL and Temporal data, a delayed local provider, and unpublished ports. It tests the notice, an admitted HTTP request, delayed provider acknowledgement, the sole fixture migration, a post coming due across the image change, and an interrupted provider delivery. Run the smaller receipt checks with `node --test scripts/maintenance-hold/test/deliveries.test.cjs`.
+
+## First installation on the PC
+
+The running 478e1423 process predates the companion. Its worker has no epoch or scoped delivery ledger. Stopping that process to install the companion would bypass the very drain being tested. The current deployment also has a direct app port, internal callers and a recurring producer. A first-use procedure must fence those routes and account for work accepted by the original process. This directory supplies no live activation or claim-reset command. Keep cef75340 at the release gate until a reviewed first installation and compatible fallback have both been demonstrated.
