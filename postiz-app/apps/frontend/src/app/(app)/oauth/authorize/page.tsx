@@ -69,6 +69,9 @@ export default function OAuthAuthorizePage() {
 
         if (result.redirect) {
           window.location.href = result.redirect;
+        } else {
+          setError(typeof result.message === 'string' ? result.message : 'Failed to process authorization');
+          setSubmitting(false);
         }
       } catch {
         setError('Failed to process authorization');

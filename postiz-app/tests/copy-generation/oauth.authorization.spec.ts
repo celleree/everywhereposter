@@ -1,7 +1,7 @@
 // Password hashing is outside this OAuth credential boundary. Keep AES/PKCE real.
 jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 import { createHash } from 'crypto';
-import { OAuthService, getMcpResource } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { createOAuthMiddleware } from '@gitroom/nestjs-libraries/chat/oauth-middleware';
 import { runWithContext } from '@gitroom/nestjs-libraries/chat/async.storage';
@@ -51,6 +51,21 @@ describe('OAuth accounts:read boundary', () => {
   const authenticate = (service: OAuthService) =>
     service.getOrgByOAuthToken('pos_token', getMcpResource(), 'accounts:read');
 
+  it('creates a dedicated Claude client and never exposes its saved secret on read', async () => {
+    repository.createApp = jest.fn(async (organizationId, options) => ({ ...options, organizationId }));
+    const created = await service.createClaudeCredential('org', false);
+    expect(created.clientId).toMatch(/^pcc_/);
+    expect(created.clientSecret).toMatch(/^pcs_/);
+    const stored = repository.createApp.mock.calls[0][1];
+    expect(stored).toMatchObject({ redirectUrl: CLAUDE_REDIRECT_URI });
+    expect(stored.clientSecret).not.toBe(created.clientSecret);
+    repository.getAppByClientId.mockResolvedValue({ ...stored, organizationId: 'org' });
+    await expect(service.getClaudeApp('org')).resolves.toEqual({ clientId: created.clientId, callbackPort: created.callbackPort });
+    await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI })).resolves.toBeDefined();
+    await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI + '?other=1' })).rejects.toThrow();
+    await expect(service.createAuthorizationCode('app', 'user', 'another-org', { ...request(), client_id: created.clientId })).rejects.toThrow('Switch to the workspace');
+    expect(repository.createAuthorization).not.toHaveBeenCalled();
+  });
   it('marks token responses as non-cacheable', () => {
     expect(Reflect.getMetadata(HEADERS_METADATA, OAuthController.prototype.token)).toEqual(
       expect.arrayContaining([

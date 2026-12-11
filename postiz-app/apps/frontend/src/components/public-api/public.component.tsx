@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback } from 'react';
-import { useSWRConfig } from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { useUser } from '../layout/user.context';
 import copy from 'copy-to-clipboard';
 import { useToaster } from '@gitroom/react/toaster/toaster';
@@ -13,7 +13,6 @@ import { DeveloperComponent } from '@gitroom/frontend/components/developer/devel
 import clsx from 'clsx';
 
 const mcpClients = [
-  'Claude Code',
   'Cursor',
   'VS Code / Copilot',
   'Windsurf',
@@ -39,11 +38,6 @@ const getMcpConfig = (
 
   if (method === 'path') {
     switch (client) {
-      case 'Claude Code':
-        return {
-          config: `claude mcp add postiz --transport http "${urlWithKey}"`,
-          hint: 'Run this command in your terminal.',
-        };
       case 'Cursor':
         return {
           config: json({ mcpServers: { postiz: { url: urlWithKey } } }),
@@ -87,11 +81,6 @@ const getMcpConfig = (
   }
 
   switch (client) {
-    case 'Claude Code':
-      return {
-        config: `claude mcp add postiz \\\n  --transport http \\\n  --header "Authorization: ${bearer}" \\\n  "${urlBase}"`,
-        hint: 'Run this command in your terminal.',
-      };
     case 'Cursor':
       return {
         config: json({
@@ -194,6 +183,86 @@ const CopyButton = ({
   );
 };
 
+const CLAUDE_SETUP_PATH = '/user/oauth-app/claude-code';
+
+export const ClaudeCodeConnection = ({ backendUrl }: { backendUrl: string }) => {
+  const fetch = useFetch();
+  const user = useUser();
+  const toaster = useToaster();
+  const decision = useDecisionModal();
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { data, error, mutate } = useSWR(
+    user?.orgId ? [CLAUDE_SETUP_PATH, user.orgId] : null,
+    async () => {
+      const response = await fetch(CLAUDE_SETUP_PATH);
+      if (!response.ok) throw new Error('Could not load Claude Code setup');
+      return response.json() as Promise<{ clientId?: string; callbackPort?: number }>;
+    }
+  );
+  const issue = async () => {
+    if (data?.clientId && !await decision.open({
+      title: 'Replace Claude Code credentials?',
+      description: 'Existing Claude Code connections for this workspace will need to reconnect. ChatGPT is not affected.',
+      approveLabel: 'Replace credentials',
+      cancelLabel: 'Cancel',
+    })) return;
+    setBusy(true);
+    setSecret('');
+    try {
+      const response = await fetch(CLAUDE_SETUP_PATH, { method: data?.clientId ? 'PUT' : 'POST' });
+      if (!response.ok) {
+        if (response.status === 409) await mutate();
+        throw new Error('Could not set up Claude Code');
+      }
+      const { clientId, callbackPort, clientSecret } = await response.json();
+      await mutate({ clientId, callbackPort }, false);
+      setSecret(clientSecret);
+    } catch {
+      toaster.show('Claude Code setup failed. Refresh before retrying.', 'warning');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const command = data?.clientId
+    ? `claude mcp add --transport http --scope user --client-id ${data.clientId} --client-secret --callback-port ${data.callbackPort} everywhereposter "${backendUrl.replace(/\/$/, '')}/mcp-oauth"`
+    : '';
+  return (
+    <section className="bg-newBgColorInnerInner rounded-[12px] border border-newBorder p-[20px] flex flex-col gap-[12px]">
+      <h2 className="text-[15px] font-[600]">Claude Code</h2>
+      <p>Connect this workspace to Claude Code without sharing your EverywherePoster API key.</p>
+      {error ? <p role="alert">Could not load setup. Check that you are a workspace admin.</p> : (
+        <div>
+          <button type="button" className="rounded-[8px] bg-btnSimple px-[14px] min-h-[36px]" disabled={!data || busy} onClick={issue}>
+            {busy ? 'Working…' : data?.clientId ? 'Replace credentials' : 'Set up Claude Code'}
+          </button>
+        </div>
+      )}
+      {command && (
+        <>
+          <ol className="list-decimal ps-[20px]">
+            <li>Run this command, then paste the secret into the masked terminal prompt. If replacing credentials, remove the old entry first with <code>claude mcp remove everywhereposter --scope user</code>.</li>
+            <li>Open Claude Code, enter <code>/mcp</code>, select <strong>everywhereposter</strong>, and sign in to this workspace.</li>
+            <li>Ask Claude to preview a post, then open the approval link. Review and approve it in EverywherePoster before asking Claude to publish.</li>
+          </ol>
+          <pre className="whitespace-pre-wrap break-all p-[12px] bg-newBgColorInner rounded-[8px]">{command}</pre>
+          <div><CopyButton text={command} label="Setup command" /></div>
+        </>
+      )}
+      {secret && (
+        <div className="flex flex-col gap-[8px]">
+          <p role="status">Your new client secret is ready. Copy it now; it won't be shown again after you leave.</p>
+          <div className="flex gap-[8px] flex-wrap">
+            <CopyButton text={secret} label="Client secret" />
+            <button type="button" onClick={() => setSecret('')}>Clear secret</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
 const McpSection = ({
   user,
   mcpBase,
@@ -202,7 +271,7 @@ const McpSection = ({
   mcpBase: string;
 }) => {
   const t = useT();
-  const [activeClient, setActiveClient] = useState<McpClient>('Claude Code');
+  const [activeClient, setActiveClient] = useState<McpClient>('Cursor');
   const [method, setMethod] = useState<'header' | 'path'>('header');
   const [revealed, setRevealed] = useState(false);
 

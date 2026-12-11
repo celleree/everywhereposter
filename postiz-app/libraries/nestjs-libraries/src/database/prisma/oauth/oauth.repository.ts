@@ -15,6 +15,7 @@ export class OAuthRepository {
       where: {
         organizationId: orgId,
         deletedAt: null,
+        clientId: { not: { startsWith: 'pcc_' } },
       },
       include: {
         picture: true,
@@ -61,6 +62,21 @@ export class OAuthRepository {
     });
   }
 
+  async replaceClaudeCredential(orgId: string, clientId: string, clientSecret: string) {
+    return this._transaction.model.$transaction(async (tx) => {
+      const updated = await tx.oAuthApp.updateMany({
+        where: { clientId, organizationId: orgId, deletedAt: null },
+        data: { clientSecret },
+      });
+      if (updated.count !== 1) return false;
+      await tx.oAuthAuthorization.updateMany({
+        where: { oauthApp: { clientId, organizationId: orgId }, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      return true;
+    });
+  }
+
   async updateApp(
     orgId: string,
     data: {
@@ -74,6 +90,7 @@ export class OAuthRepository {
       where: {
         organizationId: orgId,
         deletedAt: null,
+        clientId: { not: { startsWith: 'pcc_' } },
       },
     });
     if (!app) {
@@ -93,6 +110,7 @@ export class OAuthRepository {
       where: {
         organizationId: orgId,
         deletedAt: null,
+        clientId: { not: { startsWith: 'pcc_' } },
       },
     });
     if (!app) {
@@ -111,6 +129,7 @@ export class OAuthRepository {
       where: {
         organizationId: orgId,
         deletedAt: null,
+        clientId: { not: { startsWith: 'pcc_' } },
       },
     });
     if (!app) {
@@ -260,7 +279,7 @@ export class OAuthRepository {
         revokedAt: null,
       },
       include: {
-        oauthApp: { select: { deletedAt: true } },
+        oauthApp: { select: { deletedAt: true, clientId: true } },
         organization: {
           include: {
             subscription: {

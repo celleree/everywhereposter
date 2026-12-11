@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Post, Put } from '@nestjs/common';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@prisma/client';
 import { ApiTags } from '@nestjs/swagger';
@@ -15,6 +15,26 @@ import { UpdateOAuthAppDto } from '@gitroom/nestjs-libraries/dtos/oauth/update-o
 @Controller('/user/oauth-app')
 export class OAuthAppController {
   constructor(private _oauthService: OAuthService) {}
+
+  @Get('/claude-code')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async getClaudeApp(@GetOrgFromRequest() org: Organization) {
+    return (await this._oauthService.getClaudeApp(org.id)) ?? { configured: false };
+  }
+
+  @Post('/claude-code')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  createClaudeApp(@GetOrgFromRequest() org: Organization) {
+    return this._oauthService.createClaudeCredential(org.id, false);
+  }
+
+  @Put('/claude-code')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  replaceClaudeApp(@GetOrgFromRequest() org: Organization) {
+    return this._oauthService.createClaudeCredential(org.id, true);
+  }
 
   @Get('/')
   @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
