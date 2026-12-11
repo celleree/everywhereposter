@@ -185,7 +185,7 @@ const CopyButton = ({
 
 const CLAUDE_SETUP_PATH = '/user/oauth-app/claude-code';
 
-export const ClaudeCodeConnection = ({ backendUrl }: { backendUrl: string }) => {
+export const ClaudeCodeConnection = ({ backendUrl, frontEndUrl }: { backendUrl: string; frontEndUrl: string }) => {
   const fetch = useFetch();
   const user = useUser();
   const toaster = useToaster();
@@ -225,8 +225,9 @@ export const ClaudeCodeConnection = ({ backendUrl }: { backendUrl: string }) => 
     }
   };
 
+  const mcpUrl = data?.clientId ? new URL(backendUrl.replace(/\/$/, '') + '/mcp-oauth', frontEndUrl || (typeof window === 'undefined' ? undefined : window.location.origin)).href : '';
   const command = data?.clientId
-    ? `claude mcp add --transport http --scope user --client-id ${data.clientId} --client-secret --callback-port ${data.callbackPort} everywhereposter "${backendUrl.replace(/\/$/, '')}/mcp-oauth"`
+    ? `claude mcp add --transport http --scope user --client-id ${data.clientId} --client-secret --callback-port ${data.callbackPort} everywhereposter "${mcpUrl}"`
     : '';
   return (
     <section className="bg-newBgColorInnerInner rounded-[12px] border border-newBorder p-[20px] flex flex-col gap-[12px]">

@@ -35,7 +35,7 @@ import { KnowledgeBaseSettings } from '@gitroom/frontend/components/settings/kno
 export const SettingsPopup: FC<{
   getRef?: Ref<any>;
 }> = (props) => {
-  const { isGeneral, backendUrl } = useVariables();
+  const { isGeneral, backendUrl, frontEndUrl } = useVariables();
   const { getRef } = props;
   const fetch = useFetch();
   const toast = useToaster();
@@ -214,7 +214,7 @@ export const SettingsPopup: FC<{
 
               {tab === 'claude_code' && isGeneral && user?.orgId &&
                 ['ADMIN', 'SUPERADMIN'].includes(user.role) && (
-                  <ClaudeCodeConnection key={user.orgId} backendUrl={backendUrl} />
+                  <ClaudeCodeConnection key={user.orgId} backendUrl={backendUrl} frontEndUrl={frontEndUrl} />
                 )}
 
               {tab === 'approved_apps' && (
