@@ -2,6 +2,7 @@ jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 jest.mock('@mastra/core/tools', () => ({ createTool: (definition: unknown) => definition }));
 import { createOAuthPublishingTools } from '../../libraries/nestjs-libraries/src/chat/oauth-publishing.tools';
 import { socialIntegrationList } from '../../libraries/nestjs-libraries/src/integrations/integration.manager';
+import { approveClaudeReview, readClaudeReview } from '../../libraries/nestjs-libraries/src/chat/claude-post-review';
 import { runWithContext } from '../../libraries/nestjs-libraries/src/chat/async.storage';
 import { BadBody, RefreshToken } from '../../libraries/nestjs-libraries/src/integrations/social.abstract';
 
@@ -40,6 +41,44 @@ describe('restricted OAuth publishing', () => {
     const registry = createOAuthPublishingTools(deps);
     tools = { ...registry.readTools, ...registry.writeTools };
   });
+  it('requires separate browser approval for the exact Claude batch and queues it once', async () => {
+    process.env.FRONTEND_URL = 'https://app.test';
+    const registry = createOAuthPublishingTools(deps);
+    const callClaude = (tool: any, args: any) => runWithContext({
+      requestId: 'pos_claude', auth: { id: 'org' },
+      oauth: { id: 'claude-grant', scopes: ['posts:write'], claudeUserId: 'user' },
+    }, () => tool.execute(tool.inputSchema.parse(args)));
+    const preview = input();
+    const prepared: any = await callClaude(registry.claudePreparePost, preview);
+    const approvalUrl = new URL(prepared.approvalUrl);
+    expect(approvalUrl.origin + approvalUrl.pathname).toBe('https://app.test/oauth/approve-post');
+    const id = approvalUrl.hash.slice(1);
+    const args = { confirmationId: prepared.confirmationId, confirmed: true, preview };
+    await expect(callClaude(tools.publish_post, args)).rejects.toThrow('approve this exact batch');
+    await expect(readClaudeReview(deps.redis, id, 'another-user', 'org')).resolves.toBeNull();
+    await expect(approveClaudeReview(deps.redis, id, 'user', 'another-org')).resolves.toBe(false);
+    expect(deps.posts.createPost).not.toHaveBeenCalled();
+    expect(await readClaudeReview(deps.redis, id, 'user', 'org')).toMatchObject({ preview });
+    expect(await approveClaudeReview(deps.redis, id, 'user', 'org')).toBe(true);
+    const edited = input(); edited.posts[0].content = 'Edited';
+    await expect(callClaude(tools.publish_post, { ...args, preview: edited })).rejects.toThrow('changed');
+    await expect(callClaude(tools.publish_post, args)).resolves.toMatchObject({ status: 'queued' });
+    await expect(callClaude(tools.publish_post, args)).resolves.toMatchObject({ status: 'queued' });
+    expect(deps.posts.createPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists only projected workspace media for Claude Code without storage URLs', async () => {
+    deps.media.getMedia = jest.fn().mockResolvedValue({ pages: 2, results: [{
+      id: 'media', name: 'stored', originalName: 'my clip.mp4', type: 'video', path: 'https://hidden.test',
+    }] });
+    const registry = createOAuthPublishingTools(deps);
+    const result = await runWithContext({
+      requestId: 'pos_claude', auth: { id: 'org' }, oauth: { id: 'grant', scopes: ['posts:write'], claudeUserId: 'user' },
+    }, () => (registry.listRecentMedia as any).execute({ page: 1 }));
+    expect(result).toEqual({ items: [{ id: 'media', name: 'my clip.mp4', type: 'video' }], nextPage: 2 });
+    expect(deps.media.getMedia).toHaveBeenCalledWith('org', 1);
+  });
+
   it('exposes only intended tools with accurate write and OAuth annotations', () => {
     expect(Object.keys(tools)).toEqual(['list_connected_accounts', 'integrationSchema', 'triggerTool', 'lemmy_communities', 'prepare_post', 'publish_post']);
     expect(tools.publish_post.mcp.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });

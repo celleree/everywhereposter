@@ -21,6 +21,12 @@ export const parseOAuthScopes = (scope: unknown): string[] => {
 export const getOAuthIssuer = () =>
   process.env.NEXT_PUBLIC_BACKEND_URL!.replace(/\/$/, '');
 export const getMcpResource = () => `${getOAuthIssuer()}/mcp-oauth`;
+export const CLAUDE_CALLBACK_PORT = 48167;
+export const CLAUDE_REDIRECT_URI = `http://localhost:${CLAUDE_CALLBACK_PORT}/callback`;
+export const isClaudeOAuthClient = (clientId?: string) => clientId?.startsWith('pcc_') === true;
+const claudeClientId = (orgId: string) =>
+  'pcc_' + createHash('sha256').update(orgId).digest('base64url');
+
 const TOKEN_LIFETIME_SECONDS = 3600;
 const REFRESH_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -61,6 +67,35 @@ export class OAuthService {
     return { ...app, clientSecret };
   }
 
+  async getClaudeApp(orgId: string) {
+    const app = await this._oauthRepository.getAppByClientId(claudeClientId(orgId));
+    return app?.organizationId === orgId
+      ? { clientId: app.clientId, callbackPort: CLAUDE_CALLBACK_PORT } : null;
+  }
+
+  async createClaudeCredential(orgId: string, replace: boolean) {
+    const clientId = claudeClientId(orgId);
+    const clientSecret = 'pcs_' + randomBytes(48).toString('base64url');
+    const encrypted = AuthService.fixedEncryption(clientSecret);
+    if (replace) {
+      if (!await this._oauthRepository.replaceClaudeCredential(orgId, clientId, encrypted)) {
+        throw new HttpException('Claude Code is not configured', HttpStatus.NOT_FOUND);
+      }
+    } else {
+      try {
+        await this._oauthRepository.createApp(orgId, {
+          name: 'Claude Code', redirectUrl: CLAUDE_REDIRECT_URI, clientId, clientSecret: encrypted,
+        });
+      } catch (error) {
+        if ((error as { code?: string }).code === 'P2002') {
+          throw new HttpException('Claude Code is already configured', HttpStatus.CONFLICT);
+        }
+        throw error;
+      }
+    }
+    return { clientId, clientSecret, callbackPort: CLAUDE_CALLBACK_PORT };
+  }
+
   async updateApp(orgId: string, dto: UpdateOAuthAppDto) {
     return this._oauthRepository.updateApp(orgId, {
       ...(dto.name && { name: dto.name }),
@@ -98,6 +133,7 @@ export class OAuthService {
       throw new HttpException('Invalid client_id', HttpStatus.BAD_REQUEST);
     }
     if (
+      (isClaudeOAuthClient(app.clientId) && app.redirectUrl !== CLAUDE_REDIRECT_URI) ||
       request.response_type !== 'code' ||
       request.redirect_uri !== app.redirectUrl ||
       !parseOAuthScopes(request.scope).length ||
@@ -119,6 +155,9 @@ export class OAuthService {
     organizationId: string,
     request: AuthorizeOAuthQueryDto
   ) {
+    if (isClaudeOAuthClient(request.client_id) && claudeClientId(organizationId) !== request.client_id) {
+      throw new HttpException('Switch to the workspace that created this Claude Code connection', HttpStatus.FORBIDDEN);
+    }
     const code = randomBytes(32).toString('base64url');
     const encryptedCode = AuthService.fixedEncryption(code);
     const codeExpiresAt = new Date(Date.now() + 10 * 60 * 1000);

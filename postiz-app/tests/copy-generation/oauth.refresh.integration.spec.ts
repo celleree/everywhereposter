@@ -2,7 +2,7 @@ jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 import { createHash, randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { OAuthRepository } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.repository';
-import { OAuthService, getMcpResource } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.service';
+import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 
 // Only an explicitly selected disposable database; never falls back to DATABASE_URL.
@@ -47,6 +47,31 @@ const database = process.env.OAUTH_TEST_DATABASE_URL;
     await clients[0].user.delete({ where: { id } });
     await clients[0].organization.delete({ where: { id } });
     await Promise.all(clients.map((client) => client.$disconnect()));
+  });
+  it('rotates Claude credentials and revokes only Claude grants while preserving ChatGPT', async () => {
+    const chatgpt = await issue();
+    const claude = await services[0].createClaudeCredential(id, false);
+    const claudeApp = await repositories[0].getAppByClientId(claude.clientId);
+    const opts = { ...request(), client_id: claude.clientId, redirect_uri: CLAUDE_REDIRECT_URI };
+    const authorizeClaude = async (secret: string) => services[0].exchangeCodeForToken({
+      ...opts, grant_type: 'authorization_code', client_secret: secret, code_verifier: verifier,
+      code: await services[0].createAuthorizationCode(claudeApp!.id, id, id, opts),
+    });
+    const original = await authorizeClaude(claude.clientSecret);
+    expect(await authenticate(original.access_token)).not.toBeNull();
+    await expect(services[0].createClaudeCredential(id, false)).rejects.toThrow('already configured');
+    const replacement = await services[0].createClaudeCredential(id, true);
+    expect(replacement.clientId).toBe(claude.clientId);
+    expect(await authenticate(original.access_token)).toBeNull();
+    await expect(refresh(original.refresh_token, {
+      client_id: claude.clientId, client_secret: claude.clientSecret,
+    })).rejects.toThrow();
+    expect(await authenticate(chatgpt.access_token)).not.toBeNull();
+    expect(await services[0].getApp(id)).toMatchObject({ clientId: app.clientId });
+    const renewed = await authorizeClaude(replacement.clientSecret);
+    const renewedGrant = await authenticate(renewed.access_token);
+    expect(renewedGrant).not.toBeNull();
+    await services[0].revokeApp(id, renewedGrant!.id);
   });
   it('renews expired access, hashes refresh credentials, rotates and preserves absolute expiry', async () => {
     const first = await issue();

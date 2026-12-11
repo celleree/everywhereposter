@@ -9,6 +9,7 @@ jest.mock('@gitroom/nestjs-libraries/chat/mastra.service', () => ({ MastraServic
 jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.service', () => ({ OrganizationService: class OrganizationService {} }));
 jest.mock('@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service', () => ({
   OAuthService: class OAuthService {}, OAUTH_SCOPES: ['accounts:read', 'posts:write'],
+  isClaudeOAuthClient: (clientId?: string) => clientId?.startsWith('pcc_') === true,
   parseOAuthScopes: (scope: string) => scope.split(' '),
   getMcpResource: () => 'https://server.test/api/mcp-oauth', getOAuthIssuer: () => 'https://server.test/api',
 }));
@@ -94,8 +95,8 @@ it.each(paths.flatMap(path => ['true', 'false'].map(billing => [path, billing]))
 it.each(paths)('preserves eligible legacy dispatch and rechecks the next request on %s', async path => {
   await handlers.get(path)!(request(path), response(), jest.fn());
   expect(observed).toEqual([{ requestId: 'fixture-key', auth: { id: 'org-fixture', subscription: { subscriptionTier: 'PRO' } } }]);
-  const transport = path.startsWith('/mcp') ? transports[0] : transports[4];
-  expect(path.startsWith('/mcp') ? transport.startHTTP : transport.startSSE).toHaveBeenCalledTimes(1);
+  const dispatch = path.startsWith('/mcp') ? 'startHTTP' : 'startSSE';
+  expect(transports.reduce((total, transport) => total + transport[dispatch].mock.calls.length, 0)).toBe(1);
   organization.findUnique.mockResolvedValue({ subscription: { subscriptionTier: 'LAUNCH_V1' } });
   const res = response();
   await handlers.get(path)!(request(path), res, jest.fn());
