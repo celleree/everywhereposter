@@ -68,7 +68,10 @@ const database = process.env.OAUTH_TEST_DATABASE_URL;
     })).rejects.toThrow();
     expect(await authenticate(chatgpt.access_token)).not.toBeNull();
     expect(await services[0].getApp(id)).toMatchObject({ clientId: app.clientId });
-    expect(await authorizeClaude(replacement.clientSecret)).toHaveProperty('access_token');
+    const renewed = await authorizeClaude(replacement.clientSecret);
+    const renewedGrant = await authenticate(renewed.access_token);
+    expect(renewedGrant).not.toBeNull();
+    await services[0].revokeApp(id, renewedGrant!.id);
   });
   it('renews expired access, hashes refresh credentials, rotates and preserves absolute expiry', async () => {
     const first = await issue();
