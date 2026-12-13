@@ -8,6 +8,13 @@ import { useToaster } from '@gitroom/react/toaster/toaster';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 
+function connectionName(app: { id: string; oauthApp?: { name: string }; workspace?: { name: string; id: string } | null }) {
+  const name = app.oauthApp?.name;
+  if (app.workspace === undefined) return name;
+  if (!app.workspace) return `${name} — former workspace (connection ${app.id})`;
+  return `${name} — ${app.workspace.name} (${app.workspace.id})`;
+}
+
 const useApprovedApps = () => {
   const fetch = useFetch();
   const load = useCallback(async () => {
@@ -28,19 +35,21 @@ export const ApprovedAppsComponent: FC = () => {
 
   const revokeApp = useCallback(
     (app: any) => async () => {
+      const name = connectionName(app);
       if (
         await deleteDialog(
           t(
             'are_you_sure_revoke_access',
-            `Are you sure you want to revoke access for ${app.oauthApp?.name}?`,
-            { name: app.oauthApp?.name }
+            `Are you sure you want to revoke access for ${name}?`,
+            { name }
           )
         )
       ) {
         try {
-          await fetch(`/user/approved-apps/${app.id}`, {
+          const response = await fetch(`/user/approved-apps/${app.id}`, {
             method: 'DELETE',
           });
+          if (!response.ok) throw new Error('Revocation failed');
           toaster.show(
             t('access_revoked', 'Access revoked successfully'),
             'success'
@@ -84,7 +93,7 @@ export const ApprovedAppsComponent: FC = () => {
                 key={app.id}
                 className="flex items-center justify-between p-[12px] border border-fifth rounded-[4px]"
               >
-                <div className="flex items-center gap-[12px]">
+                <div className="flex min-w-0 items-center gap-[12px]">
                   {app.oauthApp?.picture?.path ? (
                     <img
                       src={app.oauthApp.picture.path}
@@ -96,9 +105,9 @@ export const ApprovedAppsComponent: FC = () => {
                       {app.oauthApp?.name?.[0]?.toUpperCase() || '?'}
                     </div>
                   )}
-                  <div>
+                  <div className="min-w-0 break-words">
                     <div className="text-[14px] font-bold">
-                      {app.oauthApp?.name}
+                      {connectionName(app)}
                     </div>
                     {app.oauthApp?.description && (
                       <div className="text-customColor18 text-[12px]">

@@ -4,7 +4,7 @@ import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { MCPServer } from '@mastra/mcp';
 import { randomUUID } from 'crypto';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
-import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService, isClaudeOAuthClient } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { runWithContext } from './async.storage';
 import { createOAuthMiddleware } from './oauth-middleware';
@@ -63,7 +63,7 @@ export const startMcp = async (app: INestApplication) => {
 
   const server = new MCPServer(serverConfig);
   // Explicit registries: OAuth never inherits legacy agents or their tools.
-  const { readTools, writeTools } = createOAuthPublishingTools({
+  const { readTools, writeTools, listRecentMedia, claudePreparePost } = createOAuthPublishingTools({
     integrations: integrationService,
     media: app.get(MediaService, { strict: false }),
     posts: app.get(PostsService, { strict: false }),
@@ -75,12 +75,16 @@ export const startMcp = async (app: INestApplication) => {
   });
   const oauthServers = new Map<string, MCPServer>();
   for (const scopes of [['accounts:read'], ['posts:write'], ['accounts:read', 'posts:write']]) {
-    oauthServers.set(scopes.join(' '), new MCPServer({
-      name: 'EverywherePoster OAuth', version: '1.0.0',
-      tools: { ...(scopes.includes('accounts:read') ? readTools : {}),
-        ...(scopes.includes('posts:write') ? { ...writeTools,
-          ingest_chatgpt_file: createChatGPTFileTool(app.get(MediaService, { strict: false })) } : {}) },
-    }));
+    for (const claude of [false, true]) {
+      oauthServers.set(`${claude}:${scopes.join(' ')}`, new MCPServer({
+        name: 'EverywherePoster OAuth', version: '1.0.0',
+        tools: { ...(scopes.includes('accounts:read') ? readTools : {}),
+          ...(scopes.includes('posts:write') ? { ...writeTools,
+            ...(claude ? { list_recent_media: listRecentMedia, prepare_post: claudePreparePost } : {
+              ingest_chatgpt_file: createChatGPTFileTool(app.get(MediaService, { strict: false })),
+            }) } : {}) },
+      }));
+    }
   }
   const resource = getMcpResource();
   const issuer = getOAuthIssuer();
@@ -182,9 +186,14 @@ export const startMcp = async (app: INestApplication) => {
     }
     fixAcceptHeader(req);
     const scopes = parseOAuthScopes(authorization.scope).sort();
-    const oauthServer = oauthServers.get(scopes.join(' '));
+    const oauthServer = oauthServers.get(`${isClaudeOAuthClient(authorization.oauthApp?.clientId)}:${scopes.join(' ')}`);
     if (!oauthServer) { res.status(403).json({ error: 'insufficient_scope' }); return; }
-    await runWithContext({ requestId: token!, auth, oauth: { id: authorization.id, scopes } }, async () => {
+    const claudeUserId = isClaudeOAuthClient(authorization.oauthApp?.clientId) ? authorization.userId : undefined;
+    if (isClaudeOAuthClient(authorization.oauthApp?.clientId) && !claudeUserId) {
+      res.status(401).json({ error: 'invalid_token' });
+      return;
+    }
+    await runWithContext({ requestId: token!, auth, oauth: { id: authorization.id, scopes, claudeUserId } }, async () => {
       await oauthServer.startHTTP({
         url: url,
         httpPath: url.pathname,

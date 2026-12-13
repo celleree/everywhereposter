@@ -22,7 +22,7 @@ import { useUser } from '@gitroom/frontend/components/layout/user.context';
 import { LogoutComponent } from '@gitroom/frontend/components/layout/logout.component';
 import { useSearchParams } from 'next/navigation';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
-import { PublicComponent } from '@gitroom/frontend/components/public-api/public.component';
+import { ClaudeCodeConnection, PublicComponent } from '@gitroom/frontend/components/public-api/public.component';
 import Link from 'next/link';
 import { Webhooks } from '@gitroom/frontend/components/webhooks/webhooks';
 import { Sets } from '@gitroom/frontend/components/sets/sets';
@@ -35,7 +35,7 @@ import { KnowledgeBaseSettings } from '@gitroom/frontend/components/settings/kno
 export const SettingsPopup: FC<{
   getRef?: Ref<any>;
 }> = (props) => {
-  const { isGeneral } = useVariables();
+  const { isGeneral, backendUrl, frontEndUrl } = useVariables();
   const { getRef } = props;
   const fetch = useFetch();
   const toast = useToaster();
@@ -102,6 +102,9 @@ export const SettingsPopup: FC<{
     }
     if (user?.tier?.public_api && isGeneral && showLogout) {
       arr.push({ tab: 'api', label: t('developers', 'Developers') });
+    }
+    if (isGeneral && user?.orgId && ['ADMIN', 'SUPERADMIN'].includes(user.role)) {
+      arr.push({ tab: 'claude_code', label: 'Claude Code' });
     }
     arr.push({ tab: 'approved_apps', label: t('approved_apps', 'Approved Apps') });
 
@@ -207,6 +210,11 @@ export const SettingsPopup: FC<{
                   <div>
                     <PublicComponent />
                   </div>
+                )}
+
+              {tab === 'claude_code' && isGeneral && user?.orgId &&
+                ['ADMIN', 'SUPERADMIN'].includes(user.role) && (
+                  <ClaudeCodeConnection key={user.orgId} backendUrl={backendUrl} frontEndUrl={frontEndUrl} />
                 )}
 
               {tab === 'approved_apps' && (

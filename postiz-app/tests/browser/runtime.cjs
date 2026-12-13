@@ -9,7 +9,8 @@ const frontendPort = Number(process.env.BROWSER_FRONTEND_PORT || 4217);
 const apiPort = Number(process.env.BROWSER_API_PORT || 4218);
 if (![frontendPort, apiPort].every(port => Number.isInteger(port) && port > 1024 && port < 65536) || frontendPort === apiPort) throw new Error('Invalid owned fixture ports');
 const origin = `http://127.0.0.1:${frontendPort}`;
-if (['EP_FACEBOOK_BROWSER', 'EP_DISCOVERY_BROWSER', 'EP_VIDEO_EDITOR_BROWSER', 'EP_COOKED_BROWSER', 'EP_WALLET_BROWSER', 'EP_STUDIO_BROWSER', 'EP_TUTORIAL_BROWSER', 'EP_TUTORIAL_BILLING_BROWSER'].filter(key => process.env[key] === '1').length > 1) throw new Error('Select only one isolated browser fixture mode per process');
+if (['EP_FACEBOOK_BROWSER', 'EP_DISCOVERY_BROWSER', 'EP_VIDEO_EDITOR_BROWSER', 'EP_COOKED_BROWSER', 'EP_WALLET_BROWSER', 'EP_STUDIO_BROWSER', 'EP_TUTORIAL_BROWSER', 'EP_TUTORIAL_BILLING_BROWSER', 'EP_CLAUDE_BROWSER'].filter(key => process.env[key] === '1').length > 1) throw new Error('Select only one isolated browser fixture mode per process');
+const claudeMode = process.env.EP_CLAUDE_BROWSER === '1';
 const walletMode = process.env.EP_WALLET_BROWSER === '1';
 const tutorialBillingMode = process.env.EP_TUTORIAL_BILLING_BROWSER === '1';
 const facebook = process.env.EP_FACEBOOK_BROWSER === '1' ? require('./facebook-runtime.cjs')() : undefined;
@@ -106,6 +107,7 @@ function startFrontend() {
     PATH: process.env.PATH, HOME: process.env.HOME,
     BROWSER_FRONTEND_PORT: String(frontendPort), BROWSER_API_PORT: String(apiPort),
     NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1',
+    ...(claudeMode ? { IS_GENERAL: 'true' } : {}),
     ...(walletMode ? { BILLING_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_synthetic_fixture_not_a_credential' } : {}),
     ...(tutorialBillingMode ? { BILLING_ENABLED: 'true', IS_GENERAL: 'true', STRIPE_PUBLISHABLE_KEY: 'pk_test_synthetic_fixture_not_a_credential' } : {}),
     FRONTEND_URL: origin, MAIN_URL: origin, NOT_SECURED: 'true',
@@ -134,7 +136,7 @@ function startFrontend() {
 async function warmRoutes() {
   await studio?.ready;
   const deadline = Date.now() + 330_000;
-  for (const route of (process.env.EP_TUTORIAL_BROWSER === '1' || tutorialBillingMode ? ['/auth/login', '/launches'] : process.env.EP_TRANSFER_BROWSER === '1' ? ['/auth/login', '/create'] : walletMode ? ['/auth/login', '/billing'] : discovery ? ['/auth/login', '/analytics'] : videoEditor || studio ? ['/auth/login', '/video-editor', '/create'] : ['/auth/login', '/media', '/launches', '/create', '/settings', '/video-editor'])) {
+  for (const route of (claudeMode ? ['/oauth/approve-post', '/settings'] : process.env.EP_TUTORIAL_BROWSER === '1' || tutorialBillingMode ? ['/auth/login', '/launches'] : process.env.EP_TRANSFER_BROWSER === '1' ? ['/auth/login', '/create'] : walletMode ? ['/auth/login', '/billing'] : discovery ? ['/auth/login', '/analytics'] : videoEditor || studio ? ['/auth/login', '/video-editor', '/create'] : ['/auth/login', '/media', '/launches', '/create', '/settings', '/video-editor'])) {
     let loaded = false;
     while (!stopping && !loaded && Date.now() < deadline) {
       try {

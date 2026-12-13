@@ -1,5 +1,8 @@
 import {
   Body,
+  Headers,
+  Param,
+  ParseUUIDPipe,
   Controller,
   Get,
   Header,
@@ -20,6 +23,8 @@ import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.reque
 import { User, Organization } from '@prisma/client';
 import { AuthorizeOAuthQueryDto, ApproveOAuthDto } from '@gitroom/nestjs-libraries/dtos/oauth/authorize-oauth.dto';
 import { TokenExchangeDto } from '@gitroom/nestjs-libraries/dtos/oauth/token-exchange.dto';
+import { approveClaudeReview, readClaudeReview } from '@gitroom/nestjs-libraries/chat/claude-post-review';
+import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import { RevokeTokenDto } from '@gitroom/nestjs-libraries/dtos/oauth/revoke-token.dto';
 
 @Catch(HttpException)
@@ -94,6 +99,35 @@ export class OAuthController {
 @Controller('/oauth')
 export class OAuthAuthorizedController {
   constructor(private _oauthService: OAuthService) {}
+
+  @Get('/claude-review/:id')
+  @Header('Cache-Control', 'no-store')
+  async readReview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUserFromRequest() user: User,
+    @GetOrgFromRequest() org: Organization
+  ) {
+    const review = process.env.REDIS_URL && await readClaudeReview(ioRedis, id, user.id, org.id);
+    if (!review) throw new HttpException('Preview not found or expired', HttpStatus.NOT_FOUND);
+    return { preview: review.preview, destinations: review.destinations };
+  }
+
+  @Post('/claude-review/:id')
+  @Header('Cache-Control', 'no-store')
+  async approveReview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('origin') origin: string,
+    @GetUserFromRequest() user: User,
+    @GetOrgFromRequest() org: Organization
+  ) {
+    if (!origin || origin !== new URL(process.env.FRONTEND_URL!).origin) {
+      throw new HttpException('Approve this batch in EverywherePoster', HttpStatus.FORBIDDEN);
+    }
+    if (!process.env.REDIS_URL || !await approveClaudeReview(ioRedis, id, user.id, org.id)) {
+      throw new HttpException('Preview not found or expired', HttpStatus.NOT_FOUND);
+    }
+    return { approved: true };
+  }
 
   @Post('/authorize')
   async approveOrDeny(

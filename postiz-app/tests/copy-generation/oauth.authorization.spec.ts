@@ -1,12 +1,13 @@
 // Password hashing is outside this OAuth credential boundary. Keep AES/PKCE real.
 jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 import { createHash } from 'crypto';
-import { OAuthService, getMcpResource } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { createOAuthMiddleware } from '@gitroom/nestjs-libraries/chat/oauth-middleware';
 import { runWithContext } from '@gitroom/nestjs-libraries/chat/async.storage';
 import { HEADERS_METADATA } from '@nestjs/common/constants';
 import { OAuthController } from '../../apps/backend/src/api/routes/oauth.controller';
+import { OAuthAppController } from '../../apps/backend/src/api/routes/oauth-app.controller';
 import { PublicAuthMiddleware } from '../../apps/backend/src/services/auth/public.auth.middleware';
 
 jest.mock('@mastra/mcp', () => ({ MCPServer: jest.fn().mockImplementation(() => ({ startHTTP: jest.fn() })) }));
@@ -33,6 +34,45 @@ const grant = () => ({
   user: { activated: true, organizations: [{ organizationId: 'org', disabled: false }] },
 });
 
+describe.each(['false', 'true'])('Claude credentials with BILLING_ENABLED=%s', billing => {
+  const original = process.env.BILLING_ENABLED;
+  beforeEach(() => { process.env.BILLING_ENABLED = billing; });
+  afterEach(() => {
+    if (original === undefined) delete process.env.BILLING_ENABLED;
+    else process.env.BILLING_ENABLED = original;
+  });
+
+  it.each(['USER', 'missing', 'disabled'])('denies %s before accessing credentials', async role => {
+    const service = { getClaudeApp: jest.fn(), createClaudeCredential: jest.fn() };
+    const controller = new OAuthAppController(service as any);
+    const users = role === 'missing' ? [] : [{ role: role === 'disabled' ? 'ADMIN' : role, disabled: role === 'disabled' }];
+    const org = { id: 'workspace', users } as any;
+    for (const action of ['getClaudeApp', 'createClaudeApp', 'replaceClaudeApp'] as const) {
+      await expect(controller[action](org, org.id)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(service.getClaudeApp).not.toHaveBeenCalled();
+    expect(service.createClaudeCredential).not.toHaveBeenCalled();
+  });
+
+  it.each(['ADMIN', 'SUPERADMIN'])('allows %s to manage the selected workspace', async role => {
+    const service = { getClaudeApp: jest.fn(), createClaudeCredential: jest.fn() };
+    const controller = new OAuthAppController(service as any);
+    const org = { id: 'workspace', users: [{ role, disabled: false }] } as any;
+    const switched = { ...org, id: 'other-workspace' };
+    for (const action of ['getClaudeApp', 'createClaudeApp', 'replaceClaudeApp'] as const) {
+      await expect(controller[action](switched, org.id)).rejects.toMatchObject({ status: 409 });
+      await expect(controller[action](switched, undefined)).rejects.toMatchObject({ status: 409 });
+    }
+    expect(service.getClaudeApp).not.toHaveBeenCalled();
+    expect(service.createClaudeCredential).not.toHaveBeenCalled();
+    await controller.getClaudeApp(org, org.id);
+    await controller.createClaudeApp(org, org.id);
+    await controller.replaceClaudeApp(org, org.id);
+    expect(service.getClaudeApp).toHaveBeenCalledWith('workspace');
+    expect(service.createClaudeCredential.mock.calls).toEqual([['workspace', false], ['workspace', true]]);
+  });
+});
+
 describe('OAuth accounts:read boundary', () => {
   let repository: any;
   let service: OAuthService;
@@ -51,6 +91,21 @@ describe('OAuth accounts:read boundary', () => {
   const authenticate = (service: OAuthService) =>
     service.getOrgByOAuthToken('pos_token', getMcpResource(), 'accounts:read');
 
+  it('creates a dedicated Claude client and never exposes its saved secret on read', async () => {
+    repository.createApp = jest.fn(async (organizationId, options) => ({ ...options, organizationId }));
+    const created = await service.createClaudeCredential('org', false);
+    expect(created.clientId).toMatch(/^pcc_/);
+    expect(created.clientSecret).toMatch(/^pcs_/);
+    const stored = repository.createApp.mock.calls[0][1];
+    expect(stored).toMatchObject({ redirectUrl: CLAUDE_REDIRECT_URI });
+    expect(stored.clientSecret).not.toBe(created.clientSecret);
+    repository.getAppByClientId.mockResolvedValue({ ...stored, organizationId: 'org' });
+    await expect(service.getClaudeApp('org')).resolves.toEqual({ clientId: created.clientId, callbackPort: created.callbackPort });
+    await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI })).resolves.toBeDefined();
+    await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI + '?other=1' })).rejects.toThrow();
+    await expect(service.createAuthorizationCode('app', 'user', 'another-org', { ...request(), client_id: created.clientId })).rejects.toThrow('Switch to the workspace');
+    expect(repository.createAuthorization).not.toHaveBeenCalled();
+  });
   it('marks token responses as non-cacheable', () => {
     expect(Reflect.getMetadata(HEADERS_METADATA, OAuthController.prototype.token)).toEqual(
       expect.arrayContaining([

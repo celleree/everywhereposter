@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Post, Put } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Post, Put, Query } from '@nestjs/common';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@prisma/client';
 import { ApiTags } from '@nestjs/swagger';
@@ -15,6 +15,43 @@ import { UpdateOAuthAppDto } from '@gitroom/nestjs-libraries/dtos/oauth/update-o
 @Controller('/user/oauth-app')
 export class OAuthAppController {
   constructor(private _oauthService: OAuthService) {}
+
+  // The general policy check can allow all actions when billing is disabled.
+  private assertClaudeAdmin(
+    org: Organization & { users?: { role: string; disabled: boolean }[] },
+    workspaceId: string | undefined
+  ) {
+    const membership = org.users?.[0];
+    if (!membership || membership.disabled || !['ADMIN', 'SUPERADMIN'].includes(membership.role)) {
+      throw new ForbiddenException('Workspace administrator required');
+    }
+    if (!workspaceId || workspaceId !== org.id) {
+      throw new ConflictException('Workspace changed. Refresh before managing Claude Code credentials.');
+    }
+  }
+
+  @Get('/claude-code')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async getClaudeApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId);
+    return (await this._oauthService.getClaudeApp(org.id)) ?? { configured: false };
+  }
+
+  @Post('/claude-code')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async createClaudeApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId);
+    return this._oauthService.createClaudeCredential(org.id, false);
+  }
+
+  @Put('/claude-code')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async replaceClaudeApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId);
+    return this._oauthService.createClaudeCredential(org.id, true);
+  }
 
   @Get('/')
   @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
