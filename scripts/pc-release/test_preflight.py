@@ -90,9 +90,10 @@ class PreflightTests(unittest.TestCase):
         db = (DB, NEW_IMG, "running", "2026-12-08T00:00:00Z", 2, None, "epprod-live", "postiz-postgres")
         original = root, app, db
         restarted = root, (*app[:3], "2026-12-10T00:00:00Z", *app[4:]), db
+        db_restarted = root, app, (*db[:4], db[4] + 1, *db[5:])
 
         for images, second, expected in ((NEW_IMG, original, "cached"), ("", original, "required"),
-                                          ("", restarted, "target-drift")):
+                                          ("", restarted, "target-drift"), ("", db_restarted, "target-drift")):
             with self.subTest(expected=expected):
                 def docker(*command, data=None):
                     if command[0] == "exec":
@@ -111,6 +112,7 @@ class PreflightTests(unittest.TestCase):
                             preflight.plan(args, RECEIPT)
                     else:
                         result = preflight.plan(args, RECEIPT)
+                        self.assertEqual(result["dockerEngineID"], preflight.ENGINE_ID)
                         self.assertEqual(result["candidateImport"], expected)
                         self.assertEqual(result["pendingMigrations"], {NEXT: NEXT_CHECKSUM})
                         self.assertEqual(result["appGeneration"], {"startedAt": app[3], "restartCount": app[4]})
