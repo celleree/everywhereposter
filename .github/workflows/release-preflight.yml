@@ -6,6 +6,7 @@ on:
       - .github/workflows/release-preflight.yml
       - scripts/ci/verify-release-image.py
       - scripts/ci/test-release-image.py
+      - scripts/pc-release/**
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -37,6 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B scripts/ci/test-release-image.py
+      - run: python3 -B -m unittest discover -s scripts/pc-release -p 'test_*.py'
 
   verify:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -119,7 +121,15 @@ jobs:
           {
             echo 'Published-image migration preflight passed. No production connection or change.'
             cat "$RUNNER_TEMP/release-preflight-receipt.json"
+            (cd "$RUNNER_TEMP" && sha256sum release-preflight-receipt.json)
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the reviewed release input
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preflight-receipt
+          path: ${{ runner.temp }}/release-preflight-receipt.json
+          if-no-files-found: error
 
       - name: Clean only journaled owned resources and temporary authentication
         if: always()
