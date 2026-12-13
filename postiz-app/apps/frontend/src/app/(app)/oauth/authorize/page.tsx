@@ -187,7 +187,14 @@ export default function OAuthAuthorizePage() {
                 <li>Read your connected social accounts</li>
               )}
               {authorization.scope?.split(' ').includes('posts:write') && (
-                <li>Upload media and publish or schedule posts to your connected accounts after confirmation</li>
+                appInfo.app.clientId?.startsWith('pcc_') ? (
+                  <>
+                    <li>List filenames, IDs and file types in your workspace’s Media Library before you approve a post</li>
+                    <li>Publish or schedule posts using your library media or text after you approve each batch in EverywherePoster</li>
+                  </>
+                ) : (
+                  <li>Upload media and publish or schedule posts to your connected accounts after confirmation</li>
+                )
               )}
             </ul>
           </div>

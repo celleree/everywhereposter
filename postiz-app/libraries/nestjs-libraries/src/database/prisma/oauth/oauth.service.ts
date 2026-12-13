@@ -297,7 +297,14 @@ export class OAuthService {
   }
 
   async getApprovedApps(userId: string) {
-    return this._oauthRepository.getApprovedApps(userId);
+    const grants = await this._oauthRepository.getApprovedApps(userId);
+    return grants.map(({ organization, oauthApp: { clientId, ...oauthApp }, ...grant }) => {
+      if (!isClaudeOAuthClient(clientId)) return { ...grant, oauthApp };
+      const workspace = organization.users.length
+        ? { name: organization.name, id: organization.id }
+        : null;
+      return { ...grant, oauthApp, workspace };
+    });
   }
 
   async revokeToken(request: RevokeTokenDto) {

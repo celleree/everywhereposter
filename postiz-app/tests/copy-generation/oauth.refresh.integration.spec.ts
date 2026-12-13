@@ -71,7 +71,34 @@ const database = process.env.OAUTH_TEST_DATABASE_URL;
     const renewed = await authorizeClaude(replacement.clientSecret);
     const renewedGrant = await authenticate(renewed.access_token);
     expect(renewedGrant).not.toBeNull();
-    await services[0].revokeApp(id, renewedGrant!.id);
+    const other = randomUUID();
+    await clients[0].organization.create({ data: { id: other, name: 'Other workspace',
+      users: { create: { userId: id } } } });
+    try {
+      const second = await services[0].createClaudeCredential(other, false);
+      const secondApp = await repositories[0].getAppByClientId(second.clientId);
+      const params = { ...opts, client_id: second.clientId };
+      const sibling = await services[0].exchangeCodeForToken({
+        ...params, grant_type: 'authorization_code', client_secret: second.clientSecret, code_verifier: verifier,
+        code: await services[0].createAuthorizationCode(secondApp!.id, id, other, params),
+      });
+      const grants = await services[0].getApprovedApps(id);
+      expect(grants).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: renewedGrant!.id, workspace: { id, name: 'Refresh test' } }),
+        expect.objectContaining({ workspace: { id: other, name: 'Other workspace' } }),
+      ]));
+      expect(JSON.stringify(grants)).not.toMatch(/clientId|clientSecret|accessToken|userId/);
+      await services[0].revokeApp(id, renewedGrant!.id);
+      expect(await authenticate(renewed.access_token)).toBeNull();
+      expect(await authenticate(sibling.access_token)).not.toBeNull();
+      await clients[0].userOrganization.updateMany({ where: { userId: id, organizationId: other }, data: { disabled: true } });
+      expect(JSON.stringify(await services[0].getApprovedApps(id))).not.toContain('Other workspace');
+    } finally {
+      await clients[0].oAuthAuthorization.deleteMany({ where: { organizationId: other } });
+      await clients[0].oAuthApp.deleteMany({ where: { organizationId: other } });
+      await clients[0].userOrganization.deleteMany({ where: { organizationId: other } });
+      await clients[0].organization.delete({ where: { id: other } });
+    }
   });
   it('renews expired access, hashes refresh credentials, rotates and preserves absolute expiry', async () => {
     const first = await issue();

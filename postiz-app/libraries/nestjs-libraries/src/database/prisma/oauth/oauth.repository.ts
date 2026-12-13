@@ -311,8 +311,12 @@ export class OAuthRepository {
       },
       select: {
         id: true, createdAt: true,
+        organization: { select: {
+          id: true, name: true,
+          users: { where: { userId, disabled: false }, select: { userId: true } },
+        } },
         oauthApp: { select: {
-          name: true, description: true, picture: { select: { path: true } },
+          clientId: true, name: true, description: true, picture: { select: { path: true } },
         } },
       },
       orderBy: {

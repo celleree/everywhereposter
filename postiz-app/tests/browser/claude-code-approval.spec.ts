@@ -2,6 +2,52 @@ import { test, expect, openApp } from './fixtures';
 
 test.skip(process.env.EP_CLAUDE_BROWSER !== '1', 'isolated Claude Code fixture only');
 
+test('Consent matches the validated client and requested scopes', async ({ page }) => {
+  await page.route('**/backend-api/oauth/authorize?*', route => {
+    const clientId = new URL(route.request().url()).searchParams.get('client_id');
+    return route.fulfill({ json: { app: { name: 'Test client', clientId } } });
+  });
+  for (const [client, scope, library, upload] of [
+    ['pcc_fixture', 'posts:write', true, false],
+    ['chatgpt_fixture', 'posts:write', false, true],
+    ['pcc_fixture', 'accounts:read', false, false],
+  ] as const) {
+    await page.goto('/oauth/authorize?response_type=code&client_id=' + client + '&scope=' + scope);
+    await expect(page.getByRole('button', { name: 'Authorize', exact: true })).toBeVisible();
+    await expect(page.getByText(/List filenames, IDs and file types/)).toHaveCount(Number(library));
+    await expect(page.getByText(/approve each batch/)).toHaveCount(Number(library));
+    await expect(page.getByText(/Upload media and publish/)).toHaveCount(Number(upload));
+    await expect(page.getByText('Read your connected social accounts')).toHaveCount(Number(scope === 'accounts:read'));
+  }
+});
+
+test('Approved Apps distinguishes same-day Claude grants and revokes only the chosen workspace', async ({ page, isMobile }) => {
+  const removed: string[] = [];
+  const grants = ['North', 'South'].map(name => ({
+    id: 'grant-' + name, createdAt: '2026-10-01T12:00:00Z', oauthApp: { name: 'Claude Code' },
+    workspace: { id: 'id-' + name, name },
+  }));
+  await page.route('**/backend-api/user/approved-apps', route =>
+    route.fulfill({ json: grants.filter(g => !removed.includes(g.id)) }));
+  await page.route('**/backend-api/user/approved-apps/*', route => {
+    if (route.request().method() === 'DELETE') removed.push(route.request().url().split('/').pop()!);
+    return route.fulfill({ json: { success: true } });
+  });
+  await openApp(page, '/settings');
+  if (isMobile) await page.locator('.settings-navigation select').selectOption('approved_apps');
+  else await page.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('button', { name: 'Approved Apps' }).click();
+  const label = 'Claude Code — South (id-South)';
+  const south = page.getByText(label, { exact: true });
+  await expect(south).toBeVisible();
+  await page.getByRole('button', { name: 'Revoke', exact: true }).nth(1).click();
+  await expect(page.getByText('Are you sure you want to revoke access for ' + label + '?')).toBeVisible();
+  expect(removed).toEqual([]);
+  await page.getByRole('button', { name: 'Yes, delete it!' }).click();
+  await expect(south).toHaveCount(0);
+  await expect(page.getByText('Claude Code — North (id-North)', { exact: true })).toBeVisible();
+  expect(removed).toEqual(['grant-South']);
+});
+
 test('Claude Code: shows the exact batch, and only approves on click', async ({ page }) => {
   const id = '89b8b702-2770-4e27-a9fb-84982f964c5f';
   let approvals = 0;
