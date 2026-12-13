@@ -7,6 +7,7 @@ import { createOAuthMiddleware } from '@gitroom/nestjs-libraries/chat/oauth-midd
 import { runWithContext } from '@gitroom/nestjs-libraries/chat/async.storage';
 import { HEADERS_METADATA } from '@nestjs/common/constants';
 import { OAuthController } from '../../apps/backend/src/api/routes/oauth.controller';
+import { OAuthAppController } from '../../apps/backend/src/api/routes/oauth-app.controller';
 import { PublicAuthMiddleware } from '../../apps/backend/src/services/auth/public.auth.middleware';
 
 jest.mock('@mastra/mcp', () => ({ MCPServer: jest.fn().mockImplementation(() => ({ startHTTP: jest.fn() })) }));
@@ -31,6 +32,38 @@ const grant = () => ({
   codeChallenge: challenge, codeExpiresAt: new Date(Date.now() + 60000),
   tokenExpiresAt: new Date(Date.now() + 60000), oauthApp: { deletedAt: null },
   user: { activated: true, organizations: [{ organizationId: 'org', disabled: false }] },
+});
+
+describe.each(['false', 'true'])('Claude credentials with BILLING_ENABLED=%s', billing => {
+  const original = process.env.BILLING_ENABLED;
+  beforeEach(() => { process.env.BILLING_ENABLED = billing; });
+  afterEach(() => {
+    if (original === undefined) delete process.env.BILLING_ENABLED;
+    else process.env.BILLING_ENABLED = original;
+  });
+
+  it.each(['USER', 'missing', 'disabled'])('denies %s before accessing credentials', async role => {
+    const service = { getClaudeApp: jest.fn(), createClaudeCredential: jest.fn() };
+    const controller = new OAuthAppController(service as any);
+    const users = role === 'missing' ? [] : [{ role: role === 'disabled' ? 'ADMIN' : role, disabled: role === 'disabled' }];
+    const org = { id: 'workspace', users } as any;
+    for (const action of ['getClaudeApp', 'createClaudeApp', 'replaceClaudeApp'] as const) {
+      await expect(controller[action](org)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(service.getClaudeApp).not.toHaveBeenCalled();
+    expect(service.createClaudeCredential).not.toHaveBeenCalled();
+  });
+
+  it.each(['ADMIN', 'SUPERADMIN'])('allows %s to manage the selected workspace', async role => {
+    const service = { getClaudeApp: jest.fn(), createClaudeCredential: jest.fn() };
+    const controller = new OAuthAppController(service as any);
+    const org = { id: 'workspace', users: [{ role, disabled: false }] } as any;
+    await controller.getClaudeApp(org);
+    await controller.createClaudeApp(org);
+    await controller.replaceClaudeApp(org);
+    expect(service.getClaudeApp).toHaveBeenCalledWith('workspace');
+    expect(service.createClaudeCredential.mock.calls).toEqual([['workspace', false], ['workspace', true]]);
+  });
 });
 
 describe('OAuth accounts:read boundary', () => {
