@@ -197,7 +197,12 @@ export function createOAuthPublishingTools(deps: Dependencies) {
       await deps.redis.set(claudeReviewKey(id), JSON.stringify({
         ...principal, userId: claudeUserId, expiresAt, preview: input, destinations,
       }), 'EX', 900);
-      return { ...result, approvalUrl: approvalUrl.toString() };
+      // Only the signed-in browser review needs the resolved attachment links.
+      return { ...result, approvalUrl: approvalUrl.toString(),
+        destinations: destinations.map(({ attachments, ...account }) => ({
+          ...account, attachments: attachments.map(({ id }) => ({ id })),
+        })),
+      };
     },
   });
 

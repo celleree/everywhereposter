@@ -50,6 +50,10 @@ describe('restricted OAuth publishing', () => {
     }, () => tool.execute(tool.inputSchema.parse(args)));
     const preview = input();
     const prepared: any = await callClaude(registry.claudePreparePost, preview);
+    expect(prepared.destinations[0].attachments).toEqual([{ id: 'media' }]);
+    expect(JSON.stringify(prepared)).not.toContain('https://app.test/uploads/test.png');
+    const chatgpt = await call('prepare_post', preview);
+    expect(chatgpt.destinations[0].attachments).toEqual([{ id: 'media', path: 'https://app.test/uploads/test.png' }]);
     const approvalUrl = new URL(prepared.approvalUrl);
     expect(approvalUrl.origin + approvalUrl.pathname).toBe('https://app.test/oauth/approve-post');
     const id = approvalUrl.hash.slice(1);
@@ -58,7 +62,9 @@ describe('restricted OAuth publishing', () => {
     await expect(readClaudeReview(deps.redis, id, 'another-user', 'org')).resolves.toBeNull();
     await expect(approveClaudeReview(deps.redis, id, 'user', 'another-org')).resolves.toBe(false);
     expect(deps.posts.createPost).not.toHaveBeenCalled();
-    expect(await readClaudeReview(deps.redis, id, 'user', 'org')).toMatchObject({ preview });
+    expect(await readClaudeReview(deps.redis, id, 'user', 'org')).toMatchObject({
+      preview, destinations: [{ attachments: [{ id: 'media', path: 'https://app.test/uploads/test.png' }] }],
+    });
     expect(await approveClaudeReview(deps.redis, id, 'user', 'org')).toBe(true);
     const edited = input(); edited.posts[0].content = 'Edited';
     await expect(callClaude(tools.publish_post, { ...args, preview: edited })).rejects.toThrow('changed');

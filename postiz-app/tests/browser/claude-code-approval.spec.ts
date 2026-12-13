@@ -83,7 +83,13 @@ test('Claude Code: shows the exact batch, and only approves on click', async ({ 
 
 test('Claude Code: admin setup creates credentials on demand and keeps the secret out of the command', async ({ page, isMobile }) => {
   let issued = 0;
-  await page.route('**/backend-api/user/oauth-app/claude-code', async (route) => {
+  const requests: string[] = [];
+  await page.route('**/backend-api/user/oauth-app/claude-code*', async (route) => {
+    const request = route.request();
+    requests.push(request.method() + ' ' + new URL(request.url()).searchParams.get('workspaceId'));
+    if (request.method() === 'PUT') {
+      return route.fulfill({ status: 409, json: { message: 'Workspace changed' } });
+    }
     if (route.request().method() === 'POST') {
       issued++;
       return route.fulfill({ json: { clientId: 'pcc_fixture', callbackPort: 48167, clientSecret: 'only-in-the-clipboard' } });
@@ -100,4 +106,12 @@ test('Claude Code: admin setup creates credentials on demand and keeps the secre
   await expect(page.getByRole('button', { name: 'Client secret' })).toBeVisible();
   await expect(page.getByText('only-in-the-clipboard', { exact: true })).toHaveCount(0);
   expect(issued).toBe(1);
+  expect(requests).toContain('GET synthetic-org');
+  expect(requests).toContain('POST synthetic-org');
+  await page.context().addCookies([{ name: 'showorg', value: 'other-workspace', url: page.url() }]);
+  await page.getByRole('button', { name: 'Replace credentials' }).click();
+  await page.getByRole('dialog', { name: 'Replace Claude Code credentials?' })
+    .getByRole('button', { name: 'Replace credentials' }).click();
+  await expect.poll(() => requests).toContain('PUT synthetic-org');
+  await expect(page.getByRole('button', { name: 'Client secret' })).toHaveCount(0);
 });

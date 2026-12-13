@@ -48,7 +48,7 @@ describe.each(['false', 'true'])('Claude credentials with BILLING_ENABLED=%s', b
     const users = role === 'missing' ? [] : [{ role: role === 'disabled' ? 'ADMIN' : role, disabled: role === 'disabled' }];
     const org = { id: 'workspace', users } as any;
     for (const action of ['getClaudeApp', 'createClaudeApp', 'replaceClaudeApp'] as const) {
-      await expect(controller[action](org)).rejects.toMatchObject({ status: 403 });
+      await expect(controller[action](org, org.id)).rejects.toMatchObject({ status: 403 });
     }
     expect(service.getClaudeApp).not.toHaveBeenCalled();
     expect(service.createClaudeCredential).not.toHaveBeenCalled();
@@ -58,9 +58,16 @@ describe.each(['false', 'true'])('Claude credentials with BILLING_ENABLED=%s', b
     const service = { getClaudeApp: jest.fn(), createClaudeCredential: jest.fn() };
     const controller = new OAuthAppController(service as any);
     const org = { id: 'workspace', users: [{ role, disabled: false }] } as any;
-    await controller.getClaudeApp(org);
-    await controller.createClaudeApp(org);
-    await controller.replaceClaudeApp(org);
+    const switched = { ...org, id: 'other-workspace' };
+    for (const action of ['getClaudeApp', 'createClaudeApp', 'replaceClaudeApp'] as const) {
+      await expect(controller[action](switched, org.id)).rejects.toMatchObject({ status: 409 });
+      await expect(controller[action](switched, undefined)).rejects.toMatchObject({ status: 409 });
+    }
+    expect(service.getClaudeApp).not.toHaveBeenCalled();
+    expect(service.createClaudeCredential).not.toHaveBeenCalled();
+    await controller.getClaudeApp(org, org.id);
+    await controller.createClaudeApp(org, org.id);
+    await controller.replaceClaudeApp(org, org.id);
     expect(service.getClaudeApp).toHaveBeenCalledWith('workspace');
     expect(service.createClaudeCredential.mock.calls).toEqual([['workspace', false], ['workspace', true]]);
   });

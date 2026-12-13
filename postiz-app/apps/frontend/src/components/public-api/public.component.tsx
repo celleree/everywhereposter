@@ -192,15 +192,17 @@ export const ClaudeCodeConnection = ({ backendUrl, frontEndUrl }: { backendUrl: 
   const decision = useDecisionModal();
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
+  const setupUrl = user?.orgId ? CLAUDE_SETUP_PATH + '?workspaceId=' + encodeURIComponent(user.orgId) : null;
   const { data, error, mutate } = useSWR(
-    user?.orgId ? [CLAUDE_SETUP_PATH, user.orgId] : null,
-    async () => {
-      const response = await fetch(CLAUDE_SETUP_PATH);
+    setupUrl,
+    async (url: string) => {
+      const response = await fetch(url);
       if (!response.ok) throw new Error('Could not load Claude Code setup');
       return response.json() as Promise<{ clientId?: string; callbackPort?: number }>;
     }
   );
   const issue = async () => {
+    if (!setupUrl) return;
     if (data?.clientId && !await decision.open({
       title: 'Replace Claude Code credentials?',
       description: 'Existing Claude Code connections for this workspace will need to reconnect. ChatGPT is not affected.',
@@ -210,7 +212,7 @@ export const ClaudeCodeConnection = ({ backendUrl, frontEndUrl }: { backendUrl: 
     setBusy(true);
     setSecret('');
     try {
-      const response = await fetch(CLAUDE_SETUP_PATH, { method: data?.clientId ? 'PUT' : 'POST' });
+      const response = await fetch(setupUrl, { method: data?.clientId ? 'PUT' : 'POST' });
       if (!response.ok) {
         if (response.status === 409) await mutate();
         throw new Error('Could not set up Claude Code');
