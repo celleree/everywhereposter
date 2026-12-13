@@ -85,11 +85,14 @@ class PreflightTests(unittest.TestCase):
         from contextlib import nullcontext
         args = SimpleNamespace(app_container=APP, database_container=DB, windows_volume=Path("/mnt/d"),
                                minimum_free_bytes=400, minimum_linux_inodes=20, receipt_sha256=CHECKSUM)
-        root, app, db = Path("/home/ep-prod/docker"), (APP,), (DB,)
+        root = Path("/home/ep-prod/docker")
+        app = (APP, APP_IMG, "running", "2026-12-09T00:00:00Z", 0, "healthy", None, None)
+        db = (DB, NEW_IMG, "running", "2026-12-08T00:00:00Z", 2, None, "epprod-live", "postiz-postgres")
         original = root, app, db
+        restarted = root, (*app[:3], "2026-12-10T00:00:00Z", *app[4:]), db
 
         for images, second, expected in ((NEW_IMG, original, "cached"), ("", original, "required"),
-                                          ("", (root, ("replacement",), db), "target-drift")):
+                                          ("", restarted, "target-drift")):
             with self.subTest(expected=expected):
                 def docker(*command, data=None):
                     if command[0] == "exec":
@@ -110,6 +113,8 @@ class PreflightTests(unittest.TestCase):
                         result = preflight.plan(args, RECEIPT)
                         self.assertEqual(result["candidateImport"], expected)
                         self.assertEqual(result["pendingMigrations"], {NEXT: NEXT_CHECKSUM})
+                        self.assertEqual(result["appGeneration"], {"startedAt": app[3], "restartCount": app[4]})
+                        self.assertEqual(result["databaseGeneration"], {"startedAt": db[3], "restartCount": db[4]})
 
 
 if __name__ == "__main__":

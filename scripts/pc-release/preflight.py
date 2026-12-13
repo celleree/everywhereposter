@@ -218,8 +218,12 @@ def plan(args, receipt):
         need(snapshot(docker, args.app_container, args.database_container, receipt["previousImageId"]) == first and
              target_boot() == boot and host_volume(args.windows_volume) == backing, "target-drift")
         check()
-    return {"status": "preflight-verified", "boot": boot, "appContainer": args.app_container,
-            "databaseContainer": args.database_container, "candidateSha": receipt["candidateSha"],
+    _, app, database = first
+    return {"status": "preflight-verified", "boot": boot, "dockerEngineID": ENGINE_ID,
+            "appContainer": args.app_container, "appGeneration": {"startedAt": app[3], "restartCount": app[4]},
+            "databaseContainer": args.database_container,
+            "databaseGeneration": {"startedAt": database[3], "restartCount": database[4]},
+            "candidateSha": receipt["candidateSha"],
             "candidateDigest": receipt["candidateDigest"], "candidateImageId": receipt["candidateImageId"],
             "previousSha": receipt["previousSha"], "currentImageId": receipt["previousImageId"],
             "receiptSHA256": args.receipt_sha256, "pendingMigrations": pending,
