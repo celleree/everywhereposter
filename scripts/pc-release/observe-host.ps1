@@ -64,7 +64,9 @@ function Write-Observation([string]$box, [byte[]]$key) {
         $stream.Write($raw,0,$raw.Length)
         $stream.Flush($true)
     } finally { $stream.Dispose() }
-    if ([IO.File]::Exists($dest)) { [IO.File]::Replace($temp,$dest,$null) }
+    if ([IO.File]::Exists($dest)) {
+        [IO.File]::Replace($temp, $dest, [System.Management.Automation.Language.NullString]::Value)
+    }
     else { [IO.File]::Move($temp,$dest) }
 }
 
