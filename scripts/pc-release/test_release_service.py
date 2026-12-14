@@ -1,4 +1,5 @@
 import copy
+import errno
 import fcntl
 import hmac
 import os
@@ -163,6 +164,49 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(Stop,"release-blocked"):
             self.worker()
         self.assertEqual(self.actions[-1], "start")
+
+    def test_failed_block_write_never_reports_or_resumes(self):
+        original_save = service.save
+        def full_disk(root, lock, state, *args):
+            if state["status"] == "blocked":
+                raise OSError(errno.ENOSPC, "fixture disk full")
+            original_save(root, lock, state, *args)
+        def bad_observation(request):
+            if (request["stage"], request["mode"]) == ("hold", "reconcile"):
+                return {}
+            return self.call(request)
+        def notify(state, plan):
+            service.report(state, plan, self.root, self.key)
+        with patch.object(service, "save", side_effect=full_disk), self.assertRaises(OSError) as failure:
+            service.process(self.packet, self.root, self.root/"allowed", lambda p:None, lambda p,r:None,
+                            bad_observation, notify)
+        self.assertEqual(failure.exception.errno, errno.ENOSPC)
+        self.assertEqual(list(self.root.glob("*.result.json")), [])
+        with self.assertRaisesRegex(Stop, "unresolved-journal"):
+            self.worker()
+        self.assertEqual(self.actions, ["prepare", "hold"])
+        preserved = approval.decode((self.root/"unresolved.json").read_bytes())
+        self.assertEqual(preserved["intent"]["stage"], "hold")
+
+    def test_read_only_journal_stops_retries_on_independent_runtime_storage(self):
+        runtime_stop = self.root/"runtime.stop"
+        self.reject = "drain"
+        original = service.save
+        def save(root, lock, state):
+            if state["status"] == "blocked":
+                raise OSError(errno.EROFS, "fixture read only")
+            original(root, lock, state)
+        def run():
+            return service.process(self.packet, self.root, self.root/"allowed", lambda p:None, lambda p,r:None,
+                                   self.call, self.fail, runtime_stop=runtime_stop)
+        with patch.object(service, "save", side_effect=save), patch("os.rename", side_effect=OSError(errno.EROFS, "")):
+            with self.assertRaises(OSError):
+                run()
+        self.assertTrue(runtime_stop.is_dir())
+        self.reject = None
+        with self.assertRaisesRegex(Stop, "unresolved-journal"):
+            run()
+        self.assertEqual(self.actions, ["prepare", "hold"])
 
     def test_restore_must_prove_the_exact_backup(self):
         def mismatch(r):

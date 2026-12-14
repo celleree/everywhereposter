@@ -19,6 +19,7 @@ from preflight import LIMIT, HEX, Stop, need
 MAIL = Path("/mnt/d/EverywherePoster/release")
 CONFIG = Path("/etc/epprod-release")
 STATE = Path("/home/ep-prod/.local/state/epprod-release")
+RUNTIME_STOP = Path("/run/user/1100/epprod-release.stop")
 # Each action has a separately observed postcondition. No migration, cleanup or rollback verb.
 GATES = {
     "prepare": "exact-platform-image fallback-retained watchers dependencies routes capacity histories-compatible release-lock",
@@ -93,6 +94,30 @@ def save(root, lock, state, filename="journal.json"):
     os.fsync(lock)
 
 
+def require_absent(marker):
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return
+    raise Stop("unresolved-journal")
+
+
+def persist_block(root, lock, state, unresolved, runtime_stop):
+    try:
+        save(root, lock, state)
+    except Exception:
+        # Keep the last evidence without allocating a new file on a full disk.
+        try:
+            os.rename(root / "journal.json", unresolved)
+            os.fsync(lock)
+        except OSError:
+            # The guest supplies independent runtime storage for a read-only disk.
+            if runtime_stop is not None:
+                runtime_stop.mkdir(mode=0o700)
+            raise
+        raise
+
+
 def validate_result(result, approval, plan, intent, backup):
     stage = intent["stage"]
     expected = dict(approval=approval, boot=plan["boot"], stage=stage, nonce=intent["nonce"],
@@ -127,7 +152,7 @@ def report(state, plan, mailbox, key):
         need(existing == encode(packet), "outcome-drift")
 
 
-def process(packet, root, signers, guard, inspect, call, notify=None):
+def process(packet, root, signers, guard, inspect, call, notify=None, *, runtime_stop=None):
     receipt = verify_envelope(packet, signers)
     plan = packet["plan"]
     approval = digest(encode(plan))
@@ -137,6 +162,10 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
         info = os.fstat(lock)
         need(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700, "state-owner")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        unresolved = root / "unresolved.json"
+        require_absent(unresolved)
+        if runtime_stop is not None:
+            require_absent(runtime_stop)
         # Provision once, off-line. A missing journal must never reset replay protection.
         state = decode(read(root / "journal.json", 4 * 1024 * 1024))
         if state["approval"] != approval:
@@ -208,12 +237,12 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
         except Exception:
             state["status"] = "blocked"
             state["failedStage"] = stage
-            save(root, lock, state)
-            raise
-        finally:
-            # A lost response can only replay reporting, never a deployment action.
-            if notify and state["status"] in ("complete", "blocked"):
+            persist_block(root, lock, state, unresolved, runtime_stop)
+            if notify:
                 notify(state, plan)
+            raise
+        if notify:
+            notify(state, plan)
         return "publishing-open" if plan["reopen"] else "publishing-held"
     finally:
         os.close(lock)
@@ -235,7 +264,8 @@ def main():
         def notify(state, plan):
             report(state, plan, MAIL, CONFIG / "result_key")
 
-        print(process(decode(raw), STATE, CONFIG / "allowed_signers", guard, inspect_guest, action, notify))
+        print(process(decode(raw), STATE, CONFIG / "allowed_signers", guard, inspect_guest, action, notify,
+                      runtime_stop=RUNTIME_STOP))
         return 0
     except Exception as error:
         print("STOP", str(error) if isinstance(error, Stop) else "release-service-error", file=sys.stderr)

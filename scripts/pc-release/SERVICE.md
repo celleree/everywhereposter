@@ -22,6 +22,8 @@ While the journal still identifies this approval, the same authenticated request
 
 An expired interrupted release becomes blocked without calling the adapter. A new expired request cannot reserve a release. Before advancing to a new approval, the worker atomically archives the completed journal under the previous approval digest. An existing archive must match the journal byte for byte.
 
+The worker signs a result only after saving the terminal state. If it cannot save a block, it preserves the last journal as `unresolved.json` and emits no signed result. If even that rename or directory sync fails, the guest entrypoint uses a stop marker in the independent user runtime directory. Either marker prevents further processing. Verify runtime storage independence and lifetime before activation. If both stores fail, the worker cannot guarantee a persistent stop. Suspend the timer, preserve evidence and reconcile live state under operator control. Never reset the journal to retry.
+
 ## Fixed adapter contract
 
 The service reads only the pinned root-owned `/etc/epprod-release/actions.py` and executes the checked bytes with isolated Python. Each invocation receives a JSON object on stdin with the plan, approval digest, completed proofs, stage, nonce and mode. Every response is one JSON object on stdout. Nonzero exit, stderr, timeout, ambiguous evidence or generation drift stops progression. This interface does not grant any extra privileges.
