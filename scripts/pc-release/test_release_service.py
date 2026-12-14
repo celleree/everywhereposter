@@ -4,6 +4,7 @@ import fcntl
 import hmac
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import time
@@ -295,6 +296,36 @@ class WorkerTests(unittest.TestCase):
             r = dict(approval="0"*64, plan=self.plan, stage="hold", nonce="1"*64)
             with self.subTest(mutation=mutation), self.assertRaisesRegex(Stop,"action-evidence"):
                 service.validate_result(result(r,None)|mutation, r["approval"],self.plan,r,None)
+
+    def test_terminal_retry_syncs_renamed_journal_before_notifying(self):
+        fsync = os.fsync
+        for status in ("blocked", "complete"):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                initial(root, self.plan)
+                self.actions.clear()
+                self.effects.clear()
+                self.reject = "hold" if status == "blocked" else None
+                notices = []
+                def run(call):
+                    return service.process(self.packet, root, self.root/"allowed", lambda p:None, lambda p,r:None,
+                                           call, lambda s,p:notices.append(s["status"]))
+                def interrupt(fd):
+                    if stat.S_ISDIR(os.fstat(fd).st_mode):
+                        if approval.decode((root/"journal.json").read_bytes())["status"] == status:
+                            raise Crash
+                    fsync(fd)
+                with patch("os.fsync", side_effect=interrupt), self.assertRaises(Crash):
+                    run(self.call)
+                with patch("os.fsync", side_effect=OSError(errno.EIO, "fixture sync")), self.assertRaises(OSError):
+                    run(self.fail)
+                self.assertEqual(notices, [])
+                if status == "complete":
+                    self.assertEqual(run(self.fail), "already-complete")
+                else:
+                    with self.assertRaisesRegex(Stop, "release-blocked"):
+                        run(self.fail)
+                self.assertEqual(notices, [status])
 
     def test_result_recovery_never_repeats_deployment(self):
         folder = self.root / "worker"

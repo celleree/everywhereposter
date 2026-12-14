@@ -184,6 +184,8 @@ def process(packet, root, signers, guard, inspect, call, notify=None, *, runtime
             save(root, lock, state)
         if state["status"] in ("complete", "blocked"):
             if notify:
+                # A previous worker may have exited between rename and directory sync.
+                os.fsync(lock)
                 notify(state, plan)
             if state["status"] == "complete":
                 return "already-complete"
