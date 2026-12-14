@@ -34,7 +34,7 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def validate(plan, raw):
+def validate_scope(plan, raw):
     need(set(plan) == set(FIELDS) and plan["target"] == TARGET and plan["engine"] == ENGINE_ID, "scope")
     for field in ("boot", "registration"):
         need(str(uuid.UUID(plan[field])) == plan[field], "target-uuid")
@@ -45,7 +45,7 @@ def validate(plan, raw):
         need(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", plan[field]), "generation")
     for field in ("issued", "expires", "minimumBytes", "minimumInodes"):
         need(type(plan[field]) is int and plan[field] > 0, "policy")
-    need(plan["issued"] <= time.time() < plan["expires"] <= plan["issued"] + 3600, "approval-time")
+    need(plan["issued"] < plan["expires"] <= plan["issued"] + 3600, "approval-time")
     need(plan["minimumBytes"] >= 16 * 1024**3 and plan["minimumInodes"] >= 1_000_000, "capacity-floor")
     need(0 < len(raw) <= LIMIT and digest(raw) == plan["receiptSHA256"], "receipt-digest")
     receipt = parse_receipt(decode(raw))
@@ -59,6 +59,16 @@ def validate(plan, raw):
     return receipt
 
 
+def require_current(plan, reason="approval-time"):
+    need(plan["issued"] <= time.time() < plan["expires"], reason)
+
+
+def validate(plan, raw):
+    receipt = validate_scope(plan, raw)
+    require_current(plan)
+    return receipt
+
+
 def authenticate(payload, signature, signers, principal, namespace):
     with tempfile.TemporaryFile() as sig:
         sig.write(signature.encode("ascii"))
@@ -69,10 +79,11 @@ def authenticate(payload, signature, signers, principal, namespace):
     need(check.returncode == 0, "approval-signature")
 
 
-def verify(packet, signers):
+def verify_envelope(packet, signers):
+    """Authenticate for journal lookup. Admission and actions also require a current approval."""
     need(set(packet) == {"plan", "receipt", "signature"}, "envelope")
     authenticate(encode(packet["plan"]), packet["signature"], signers, "release-owner", NAMESPACE)
-    return validate(packet["plan"], base64.b64decode(packet["receipt"], validate=True))
+    return validate_scope(packet["plan"], base64.b64decode(packet["receipt"], validate=True))
 
 
 def verify_outcome(packet, approval, signers):

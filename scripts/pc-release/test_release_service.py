@@ -264,7 +264,8 @@ class WorkerTests(unittest.TestCase):
                                    self.call, notify)
         with self.assertRaises(OSError):
             run(lambda s,p:service.report(s,p,self.root/"missing",worker_key))
-        self.assertEqual(run(lambda s,p:service.report(s,p,self.root,worker_key)), "already-complete")
+        with patch("time.time", return_value=self.plan["expires"] + 1):
+            self.assertEqual(run(lambda s,p:service.report(s,p,self.root,worker_key)), "already-complete")
         self.assertEqual(self.actions,list(service.GATES))
         pin = approval.digest(approval.encode(self.plan))
         envelope = approval.decode((self.root/(pin+".result.json")).read_bytes())
@@ -278,6 +279,59 @@ class WorkerTests(unittest.TestCase):
         body["image"] = "other"
         with self.assertRaisesRegex(Stop,"approval-signature"):
             approval.verify_outcome(envelope,pin,signers)
+
+    def test_expired_request_cannot_reserve_a_release(self):
+        journal = self.root/"journal.json"
+        before = journal.read_bytes()
+        with patch("time.time", return_value=self.plan["expires"]):
+            with self.assertRaisesRegex(Stop, "approval-time"):
+                self.sign()
+            with self.assertRaisesRegex(Stop, "approval-time"):
+                self.worker()
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertEqual(self.actions, [])
+
+    def test_expired_intent_reports_blocked_without_adapter_access(self):
+        self.interrupt = ("after", "start")
+        with self.assertRaises(Crash):
+            self.worker()
+        def retry():
+            return service.process(self.packet, self.root, self.root/"allowed", self.fail, self.fail, self.fail,
+                                   lambda s,p:service.report(s,p,self.root,self.key))
+        with patch("time.time", return_value=self.plan["expires"] + 1):
+            with self.assertRaisesRegex(Stop, "approval-expired"):
+                retry()
+            with self.assertRaisesRegex(Stop, "release-blocked"):
+                retry()
+        pin = approval.digest(approval.encode(self.plan))
+        envelope = approval.decode((self.root/(pin+".result.json")).read_bytes())
+        signers = self.root/"results"
+        signers.write_text("release-worker " + self.key.with_suffix(".pub").read_text())
+        body = approval.verify_outcome(envelope, pin, signers)
+        self.assertEqual((body["status"], body["failedStage"], body["publishing"]), ("blocked", "start", "unknown"))
+        self.assertNotIn("start", body["proofs"])
+        self.assertEqual(self.actions.count("start"), 1)
+
+    def test_interrupted_archive_publication_can_retry(self):
+        self.worker()
+        journal = self.root/"journal.json"
+        before = journal.read_bytes()
+        archive = self.root/(approval.decode(before)["approval"]+".json")
+        receipt = self.receipt | dict(previousSha=self.plan["candidateSha"], previousImageId=self.plan["candidateImageId"],
+                                      candidateSha="2"*40, candidateImageId="sha256:"+"3"*64, candidateDigest="sha256:"+"4"*64)
+        self.raw = approval.encode(receipt)
+        self.plan = scope(receipt, self.raw)
+        self.sign()
+        self.actions.clear()
+        self.effects.clear()
+        with patch("os.replace", side_effect=Crash), self.assertRaises(Crash):
+            self.worker()
+        self.assertFalse(archive.exists())
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.worker(), "publishing-open")
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual(self.actions, list(service.GATES))
 
     def test_failing_gate_returns_only_verified_progress(self):
         self.reject = "start"

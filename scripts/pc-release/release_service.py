@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preflight
-from approval import NAMESPACE, decode, digest, encode, publish, sign, verify
+from approval import NAMESPACE, decode, digest, encode, publish, require_current, sign, verify_envelope
 from preflight import LIMIT, HEX, Stop, need
 
 MAIL = Path("/mnt/d/EverywherePoster/release")
@@ -84,12 +84,12 @@ def action(request):
     return decode(result.stdout)
 
 
-def save(root, lock, state):
+def save(root, lock, state, filename="journal.json"):
     with tempfile.NamedTemporaryFile(dir=root, delete=False) as out:
         out.write(encode(state))
         out.flush()
         os.fsync(out.fileno())
-    os.replace(out.name, root / "journal.json")
+    os.replace(out.name, root / filename)
     os.fsync(lock)
 
 
@@ -120,7 +120,7 @@ def report(state, plan, mailbox, key):
 
 
 def process(packet, root, signers, guard, inspect, call, notify=None):
-    receipt = verify(packet, signers)
+    receipt = verify_envelope(packet, signers)
     plan = packet["plan"]
     approval = digest(encode(plan))
     need(root.is_absolute() and root.resolve() == root, "state-path")
@@ -132,18 +132,15 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
         # Provision once, off-line. A missing journal must never reset replay protection.
         state = decode(read(root / "journal.json", 4 * 1024 * 1024))
         if state["approval"] != approval:
+            require_current(plan)
             need(state["status"] in ("ready", "complete") and approval not in state["used"] and
                  state["currentImage"] == plan["previousImageId"], "prior-release")
             # Preserve the previous release's completed evidence before advancing.
             if state["status"] == "complete":
                 need(HEX.fullmatch(state["approval"]), "journal-identity")
                 previous = root / (state["approval"] + ".json")
-                if not previous.exists():
-                    with previous.open("xb") as output:
-                        output.write(encode(state))
-                        output.flush()
-                        os.fsync(output.fileno())
-                    os.fsync(lock)
+                if not os.path.lexists(previous):
+                    save(root, lock, state, previous.name)
                 need(read(previous, 4 * 1024 * 1024) == encode(state), "prior-evidence")
             state = dict(approval=approval, used=state["used"] + [approval], status="active",
                          currentImage=plan["previousImageId"], completed={}, intent=None)
@@ -166,10 +163,10 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
             need(HEX.fullmatch(row["nonce"]), "journal-nonce")
             validate_result(row, approval, plan, dict(stage=name, nonce=row["nonce"]), backup)
             backup = row["archive"]
-        stage = "admission"
+        stage = order[len(done)] if state["intent"] is not None else "admission"
         try:
             def check():
-                need(plan["issued"] <= time.time() < plan["expires"], "approval-expired")
+                require_current(plan, "approval-expired")
                 guard(plan)
 
             check()
