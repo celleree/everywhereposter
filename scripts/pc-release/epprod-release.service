@@ -1,0 +1,14 @@
+[Unit]
+Description=Process one signed EverywherePoster PC release
+ConditionPathExists=/mnt/d/EverywherePoster/release/request.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -ISB /opt/epprod/release/release_service.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=65min
+Restart=no
+KillMode=control-group
