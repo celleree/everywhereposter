@@ -1,8 +1,22 @@
 # PC release preflight
 
+## Collect the receipt on the Ubuntu release coordinator
+
+The [published image workflow](../../.github/workflows/release-preflight.yml) writes the same receipt checksum to the run summary and the verifier log. Use the trusted release record for the selected run ID, attempt, workflow commit on main and the four dispatch inputs. The inputs JSON must contain exactly `candidate_sha`, `candidate_digest`, `previous_sha` and `previous_image_id`. Keep the authenticated GitHub CLI and the private evidence directory on the coordinator.
+
+    /usr/bin/python3 -ISB scripts/pc-release/fetch_receipt.py \
+      --run "$RUN_ID" --attempt "$ATTEMPT" --workflow-sha "$WORKFLOW_SHA" \
+      --inputs "$RELEASE/inputs.json" --output "$RELEASE/verified"
+
+The helper reads GitHub without dispatching a workflow. It verifies the exact successful run and attempt, upload ID and ZIP digest, single receipt file, checksum and all four pins. It checks the run again before creating a new private directory. On exit zero, retain `evidence.json` with the release record and pass its `receiptSHA256` and the verified `release-preflight-receipt.json` to the reviewed guest procedure. Never reuse partial output after a failure.
+
+For old runs that only printed the checksum in the summary, supply the independently reviewed value via `--summary-sha256`. Never derive this input from the downloaded file or the ZIP digest. Missing or conflicting evidence stops automatic verification. A receipt cannot authorize deployment.
+
+## Inspect the running guest
+
 Run this command from an already-running EP-Production guest as the regular ep-prod account, after the read-only probe has been reviewed for that target. It measures readiness for a release before maintenance starts.
 
-The [published app image preflight workflow](../../.github/workflows/release-preflight.yml) uploads the candidate receipt and prints its SHA-256 in the run summary. Select an approved run for the intended candidate and current deployed image. Download the receipt artifact from that exact run and pass the checksum from the reviewed summary. Use the last verified app and database container IDs, the Windows volume confirmed to back the guest registration, and the reviewed import capacity floors for that release.
+Use the last verified app and database container IDs, the Windows volume confirmed to back the guest registration, and the reviewed import capacity floors for that release.
 
     /usr/bin/python3 -ISB scripts/pc-release/preflight.py \
       --receipt release-preflight-receipt.json --receipt-sha256 "$RECEIPT_SHA256" \
