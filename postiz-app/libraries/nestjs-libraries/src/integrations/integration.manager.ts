@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import { connectionAvailable } from './connection-availability';
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { PrismaService } from '../database/prisma/prisma.service';
+import { XPostAllowance } from './x-post-allowance';
 import { XProvider } from '@gitroom/nestjs-libraries/integrations/social/x.provider';
 import { SocialProvider } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { LinkedinProvider } from '@gitroom/nestjs-libraries/integrations/social/linkedin.provider';
@@ -77,6 +79,16 @@ export const socialIntegrationList: Array<SocialAbstract & SocialProvider> = [
 
 @Injectable()
 export class IntegrationManager {
+  readonly xPostAllowance?: XPostAllowance;
+  private readonly xProvider?: XProvider;
+
+  constructor(@Optional() prisma?: PrismaService) {
+    if (prisma) {
+      this.xPostAllowance = new XPostAllowance(prisma);
+      this.xProvider = new XProvider(this.xPostAllowance);
+    }
+  }
+
   async getAllIntegrations() {
     return {
       social: await Promise.all(
@@ -170,6 +182,7 @@ export class IntegrationManager {
     return socialIntegrationList.map((p) => p.identifier);
   }
   getSocialIntegration(integration: string): SocialProvider {
+    if (integration === 'x' && this.xProvider) return this.xProvider;
     return socialIntegrationList.find((i) => i.identifier === integration)!;
   }
 }
