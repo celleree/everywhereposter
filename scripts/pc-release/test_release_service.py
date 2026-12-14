@@ -265,10 +265,23 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(OSError):
             run(lambda s,p:service.report(s,p,self.root/"missing",worker_key))
         with patch("time.time", return_value=self.plan["expires"] + 1):
-            self.assertEqual(run(lambda s,p:service.report(s,p,self.root,worker_key)), "already-complete")
+            def deliver(state, plan):
+                service.report(state, plan, self.root, worker_key)
+            self.assertEqual(run(deliver), "already-complete")
+            path = next(self.root.glob("*.result.json"))
+            saved = path.read_bytes()
+            path.rename(self.root/"lost")
+            self.assertEqual(run(deliver), "already-complete")
+            self.assertEqual(path.read_bytes(), saved)
+            with patch.object(service, "publish", side_effect=AssertionError("duplicate publication")):
+                self.assertEqual(run(deliver), "already-complete")
+            path.write_bytes(b"conflicting outcome")
+            with self.assertRaisesRegex(Stop, "outcome-drift"):
+                run(deliver)
+            self.assertEqual(path.read_bytes(), b"conflicting outcome")
         self.assertEqual(self.actions,list(service.GATES))
         pin = approval.digest(approval.encode(self.plan))
-        envelope = approval.decode((self.root/(pin+".result.json")).read_bytes())
+        envelope = approval.decode(saved)
         body = approval.verify_outcome(envelope,pin,signers)
         self.assertEqual(body["status"], "complete")
         self.assertEqual(body["publishing"], "open")
@@ -313,7 +326,10 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.actions.count("start"), 1)
 
     def test_interrupted_archive_publication_can_retry(self):
-        self.worker()
+        previous = self.packet
+        with self.assertRaises(OSError):
+            service.process(previous, self.root, self.root/"allowed", lambda p:None, lambda p,r:None,
+                            self.call, lambda s,p:service.report(s,p,self.root/"missing",self.key))
         journal = self.root/"journal.json"
         before = journal.read_bytes()
         archive = self.root/(approval.decode(before)["approval"]+".json")
@@ -329,6 +345,18 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(archive.exists())
         self.assertEqual(journal.read_bytes(), before)
         self.assertEqual(self.actions, [])
+        replace = os.replace
+        def crash_before_successor(src, dst):
+            if dst == journal:
+                raise Crash
+            replace(src, dst)
+        with patch("os.replace", side_effect=crash_before_successor), self.assertRaises(Crash):
+            self.worker()
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual(service.process(previous, self.root, self.root/"allowed", self.fail, self.fail, self.fail,
+                                         lambda s,p:service.report(s,p,self.root,self.key)), "already-complete")
+        self.assertTrue((self.root/(archive.stem+".result.json")).is_file())
+        self.assertEqual(journal.read_bytes(), before)
         self.assertEqual(self.worker(), "publishing-open")
         self.assertEqual(archive.read_bytes(), before)
         self.assertEqual(self.actions, list(service.GATES))

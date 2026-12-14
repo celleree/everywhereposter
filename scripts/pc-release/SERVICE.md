@@ -18,7 +18,9 @@ The only request is an atomically replaced `request.json` in a restricted local 
 - The shared mailbox must be dedicated and access-controlled, with no reparse redirects. Neither trust anchors nor action code nor the journal belong there. The private guest journal directory is mode 0700, owned by ep-prod. Provision the initial journal only once against the verified current image, with `status` set to `ready`, `used` an empty array, `approval` null and `currentImage` the full Docker ID. Never recreate a missing or blocked journal to permit another attempt.
 - The terminal record contains the approved image on success, publishing decision, encrypted backup digest and per-stage proof hashes. Keep detailed evidence in protected storage. A blocked release reports unknown live state and the failed stage. No automatic rollback, cleanup, schema operation, provider post or reactivation on failure is available.
 
-When an approval expires, the same authenticated request can still deliver a missing signed result. An interrupted active release becomes blocked without calling the adapter. A new expired request cannot reserve a release. Before advancing to a new approval, the worker atomically archives the completed journal under the previous approval digest. An existing archive must match the journal byte for byte.
+While the journal still identifies this approval, the same authenticated request can deliver a missing signed result even after expiry. Use a dedicated Ed25519 result key. The worker compares the deterministic signed result with any existing mailbox copy and stops on a mismatch. Reporting never changes the terminal journal. Collect and verify the result before submitting another approval.
+
+An expired interrupted release becomes blocked without calling the adapter. A new expired request cannot reserve a release. Before advancing to a new approval, the worker atomically archives the completed journal under the previous approval digest. An existing archive must match the journal byte for byte.
 
 ## Fixed adapter contract
 

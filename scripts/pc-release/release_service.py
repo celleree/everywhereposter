@@ -115,8 +115,16 @@ def report(state, plan, mailbox, key):
                 publishing=("open" if plan["reopen"] else "held") if complete else "unknown",
                 backup=completed.get("backup", {}).get("archive"),
                 proofs={stage: row["proof"] for stage, row in completed.items()})
-    signature = sign(encode(body), key, NAMESPACE + "-outcome")
-    publish(mailbox / (state["approval"] + ".result.json"), dict(outcome=body, signature=signature))
+    # Ed25519 signatures over the same bytes are deterministic. Keep terminal evidence
+    # immutable even if the mailbox loses the result after a successful rename.
+    packet = dict(outcome=body, signature=sign(encode(body), key, NAMESPACE + "-outcome"))
+    destination = mailbox / (state["approval"] + ".result.json")
+    try:
+        existing = read(destination)
+    except FileNotFoundError:
+        publish(destination, packet)
+    else:
+        need(existing == encode(packet), "outcome-drift")
 
 
 def process(packet, root, signers, guard, inspect, call, notify=None):
@@ -146,10 +154,8 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
                          currentImage=plan["previousImageId"], completed={}, intent=None)
             save(root, lock, state)
         if state["status"] in ("complete", "blocked"):
-            if notify and not state.get("reported"):
+            if notify:
                 notify(state, plan)
-                state["reported"] = True
-                save(root, lock, state)
             if state["status"] == "complete":
                 return "already-complete"
         need(state["status"] == "active", "release-blocked")
@@ -208,8 +214,6 @@ def process(packet, root, signers, guard, inspect, call, notify=None):
             # A lost response can only replay reporting, never a deployment action.
             if notify and state["status"] in ("complete", "blocked"):
                 notify(state, plan)
-                state["reported"] = True
-                save(root, lock, state)
         return "publishing-open" if plan["reopen"] else "publishing-held"
     finally:
         os.close(lock)
