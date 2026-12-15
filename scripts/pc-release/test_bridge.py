@@ -62,6 +62,24 @@ class BridgeTests(unittest.TestCase):
                 bridge, "exchange", side_effect=ConnectionResetError), self.assertRaises(ConnectionResetError):
             service.observation({})
 
+    def test_disconnect_and_bad_client_leave_same_envelope_available(self):
+        def attempt(message):
+            left, right = socket.socketpair()
+            with left, right, patch.object(bridge, "WORKER", os.getuid()):
+                def respond(msg):
+                    return bridge.answer(msg, b"signed-request", "a"*64, None, None)
+                def disconnect(_):
+                    left.close()
+                    return b"signed-sample"
+                left.sendall(message)
+                left.shutdown(socket.SHUT_WR)
+                with patch.object(bridge, "observe", disconnect):
+                    self.assertFalse(bridge.dispatch(right, respond))
+                if message == b"request":
+                    self.assertEqual(left.recv(256), b"signed-request")
+        for message in (b"", b"host bad", b"outcome []", b"host " + b"a"*64, b"request"):
+            attempt(message)
+
     def test_result_retransmission_and_drift(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -75,6 +93,16 @@ class BridgeTests(unittest.TestCase):
                 send()
             self.assertFalse(path.exists())
             with patch.object(approval, "authenticate"):
+                sync = os.fsync
+                def fail_directory(fd):
+                    if os.path.samestat(os.fstat(fd), root.stat()):
+                        raise OSError("directory-sync")
+                    sync(fd)
+                with patch.object(os, "fsync", side_effect=fail_directory):
+                    for _ in range(2):
+                        with self.assertRaisesRegex(OSError, "directory-sync"):
+                            send()
+                        self.assertEqual(path.read_bytes(), body)
                 self.assertEqual(send(), b"received")
                 self.assertEqual(send(), b"received")
                 self.assertEqual(path.read_bytes(), body)

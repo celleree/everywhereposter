@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from approval import decode, digest, encode, publish, verify_outcome
-from preflight import HEX, LIMIT, need
+from preflight import HEX, LIMIT, Stop, need
 
 ADDRESS = Path("/mnt/wsl/epprod-release.sock")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -53,22 +53,59 @@ def observe(challenge):
     return row.stdout.strip()
 
 
+class InvalidRequest(Stop):
+    """Data rejected before any storage operation."""
+
+
 def answer(message, raw, approval, signers, folder):
     if message == b"request":
         return raw
-    verb, body = message.split(b" ", 1)
+    verb, _, body = message.partition(b" ")
     if verb == b"host":
-        need(HEX.fullmatch(body.decode("ascii")), "challenge")
+        if not body.isascii() or not HEX.fullmatch(body.decode("ascii")):
+            raise InvalidRequest("challenge")
         return observe(body)
-    need(verb == b"outcome", "bridge-verb")
-    packet = decode(body)
-    verify_outcome(packet, approval, signers)
-    need(set(packet) == {"outcome", "signature"} and encode(packet) == body, "result-envelope")
+    if verb != b"outcome":
+        raise InvalidRequest("bridge-verb")
+    try:
+        packet = decode(body)
+        need(isinstance(packet, dict) and set(packet) == {"outcome", "signature"}
+             and isinstance(packet["signature"], str) and isinstance(packet["outcome"], dict)
+             and encode(packet) == body, "result-envelope")
+        verify_outcome(packet, approval, signers)
+    except (Stop, ValueError, TypeError, RecursionError, KeyError) as exc:
+        raise InvalidRequest("result-rejected") from exc
     path = folder / (approval + ".result.json")
     if not os.path.lexists(path):
         publish(path, packet)
     need(path.read_bytes() == body, "outcome-drift")
+    # A previous delivery could have stopped between rename and directory sync.
+    fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     return b"received"
+
+
+def dispatch(conn, respond):
+    try:
+        peer(conn, WORKER)
+        message = receive(conn, LIMIT)
+    except (OSError, Stop):
+        return False
+    try:
+        reply = respond(message)
+    except InvalidRequest:
+        return False
+    # Keep the fixed envelope available on client loss. Observer, storage and
+    # authenticated outcome conflicts still terminate this session.
+    try:
+        conn.settimeout(5)
+        conn.sendall(reply)
+    except OSError:
+        return False
+    return reply == b"received"
 
 
 def serve(respond, *, seconds=3900):
@@ -91,14 +128,12 @@ def serve(respond, *, seconds=3900):
             print("BRIDGE_READY", flush=True)
             deadline = time.monotonic() + seconds
             while True:
-                server.settimeout(max(0, deadline - time.monotonic()))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("bridge-deadline")
+                server.settimeout(remaining)
                 with server.accept()[0] as conn:
-                    peer(conn, WORKER)
-                    message = receive(conn, LIMIT)
-                    reply = respond(message)
-                    conn.settimeout(5)
-                    conn.sendall(reply)
-                    if reply == b"received":
+                    if dispatch(conn, respond):
                         return
         finally:
             if os.path.samestat(original, ADDRESS.lstat()):
