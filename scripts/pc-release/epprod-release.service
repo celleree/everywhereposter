@@ -1,6 +1,6 @@
 [Unit]
 Description=Process one signed EverywherePoster PC release
-ConditionPathExists=/mnt/d/EverywherePoster/release/request.json
+ConditionPathExists=/mnt/wsl/epprod-release.sock
 
 [Service]
 Type=oneshot

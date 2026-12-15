@@ -17,7 +17,7 @@ from preflight import DIGEST, ENGINE_ID, HEX, LIMIT, SHA, need, parse_receipt, u
 
 NAMESPACE = "everywhereposter-pc-release-v1"
 TARGET = "EP-Production/epprod-live"
-FIELDS = """target boot engine app database appStarted databaseStarted registration minimumBytes minimumInodes
+FIELDS = """target boot engine app database appStarted databaseStarted registration volumeSHA256 minimumBytes minimumInodes
             candidateSha candidateDigest candidateImageId previousSha previousImageId fallbackImage
             receiptSHA256 actionsSHA256 releaseEvidenceSHA256 reopen issued expires""".split()
 
@@ -38,7 +38,7 @@ def validate_scope(plan, raw):
     need(set(plan) == set(FIELDS) and plan["target"] == TARGET and plan["engine"] == ENGINE_ID, "scope")
     for field in ("boot", "registration"):
         need(str(uuid.UUID(plan[field])) == plan[field], "target-uuid")
-    for field in ("app", "database", "actionsSHA256", "releaseEvidenceSHA256"):
+    for field in ("app", "database", "volumeSHA256", "actionsSHA256", "releaseEvidenceSHA256"):
         need(HEX.fullmatch(plan[field]), "invalid-pin")
     need(plan["app"] != plan["database"] and type(plan["reopen"]) is bool, "scope")
     for field in ("appStarted", "databaseStarted"):

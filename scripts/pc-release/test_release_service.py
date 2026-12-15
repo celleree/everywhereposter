@@ -20,6 +20,7 @@ from test_preflight import APP, DB, RECEIPT
 def scope(receipt, raw):
     return dict(target=approval.TARGET, engine=approval.ENGINE_ID,
                 boot="11111111-2222-3333-4444-555555555555", registration="66666666-7777-8888-9999-aaaaaaaaaaaa",
+                volumeSHA256="d"*64,
                 app=APP, database=DB, appStarted="2026-01-01T01:00:00Z", databaseStarted="2026-01-01T00:00:00Z",
                 minimumBytes=17179869184, minimumInodes=1000000, reopen=True,
                 issued=int(time.time()), expires=int(time.time())+900, fallbackImage="sha256:"+"f"*64,
@@ -140,13 +141,15 @@ class WorkerTests(unittest.TestCase):
 
     def test_host_must_be_current_authenticated_and_sufficient(self):
         key = os.urandom(32)
-        def sample(age=0, free=2**36, registration=None):
-            msg = f'ep-running-d-v1|{registration or self.plan["registration"]}|{int(time.time())-age}|{free}'.encode()
+        nonce = "b"*64
+        def sample(age=0, free=2**36, registration=None, challenge=nonce, volume="d"*64):
+            msg = f'ep-running-d-v2|{registration or self.plan["registration"]}|{volume}|{challenge}|{int(time.time())-age}|{free}'.encode()
             return msg + b"|" + hmac.digest(key,msg,"sha256").hex().encode()
-        service.host(self.plan,sample(),key)
-        for raw in (sample(6),sample(-20),sample(free=1),sample(registration="other"),sample()+b"x"):
+        service.host(self.plan,sample(),key,nonce)
+        for raw in (sample(6),sample(-20),sample(free=1),sample(registration="other"),sample()+b"x",
+                    sample(challenge="e"*64),sample(volume="f"*64)):
             with self.assertRaises(Stop):
-                service.host(self.plan,raw,key)
+                service.host(self.plan,raw,key,nonce)
 
     def test_generation_and_pending_ledger_stop(self):
         info = dict(boot=self.plan["boot"],pendingMigrations={},

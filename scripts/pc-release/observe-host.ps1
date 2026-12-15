@@ -41,40 +41,31 @@ function Confirm-Running {
     if ($matched.Count -ne 1) { throw 'guest-unavailable' }
 }
 
-function Write-Observation([string]$box, [byte[]]$key) {
+function Get-Observation([string]$challenge, [byte[]]$key) {
+    if ($challenge -cnotmatch '\A[a-f0-9]{64}\z') { throw 'challenge' }
     if ($key.Length -ne 32) { throw 'host-key' }
     Confirm-Running
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $first = Get-RegisteredVolumeSample
     $last = Get-RegisteredVolumeSample
     if ($first.registration -ne $last.registration -or $first.volume -ine $last.volume -or
         $first.created -ne $last.created -or $first.size -ne $last.size) { throw 'volume-drift' }
     Confirm-Running
     $free = [Math]::Min($first.free, $last.free)
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $line = "ep-running-d-v1|$($last.registration)|$now|$free"
+    $id = "$($last.volume.ToLowerInvariant())|$($last.created)|$($last.size)"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $pin = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($id))).Replace('-','').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    $line = "ep-running-d-v2|$($last.registration)|$pin|$challenge|$now|$free"
     $mac = [Security.Cryptography.HMACSHA256]::new($key)
     try {
         $tag = [BitConverter]::ToString($mac.ComputeHash([Text.Encoding]::ASCII.GetBytes($line))).Replace('-','').ToLowerInvariant()
     } finally { $mac.Dispose() }
-    $temp = [IO.Path]::Combine($box, [IO.Path]::GetRandomFileName())
-    $dest = [IO.Path]::Combine($box, 'host.txt')
-    $stream = [IO.File]::Open($temp, 'CreateNew','Write','None')
-    try {
-        $raw = [Text.Encoding]::ASCII.GetBytes("$line|$tag")
-        $stream.Write($raw,0,$raw.Length)
-        $stream.Flush($true)
-    } finally { $stream.Dispose() }
-    if ([IO.File]::Exists($dest)) {
-        [IO.File]::Replace($temp, $dest, [System.Management.Automation.Language.NullString]::Value)
-    }
-    else { [IO.File]::Move($temp,$dest) }
+    return "$line|$tag"
 }
 
 try {
-    $box = 'D:\EverywherePoster\release'
     $key = [IO.File]::ReadAllBytes([IO.Path]::Combine($env:LOCALAPPDATA,'EverywherePoster','host.key'))
-    while ($true) {
-        Write-Observation $box $key
-        Start-Sleep -Seconds 2
-    }
+    Get-Observation ([Console]::ReadLine()) $key
 } catch { Write-Output 'STOP host-observation'; exit 1 }

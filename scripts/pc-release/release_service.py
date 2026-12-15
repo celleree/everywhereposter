@@ -13,10 +13,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preflight
+import bridge
 from approval import NAMESPACE, decode, digest, encode, publish, require_current, sign, verify_envelope
 from preflight import LIMIT, HEX, Stop, need
 
-MAIL = Path("/mnt/d/EverywherePoster/release")
 CONFIG = Path("/etc/epprod-release")
 STATE = Path("/home/ep-prod/.local/state/epprod-release")
 RUNTIME_STOP = Path("/run/user/1100/epprod-release.stop")
@@ -45,22 +45,31 @@ def read(path, maximum=LIMIT):
         return raw
 
 
-def host(plan, raw, key):
+def host(plan, raw, key, challenge):
     # Windows signs only inventory. Its key cannot authorize a deployment.
     message, mac = raw.strip().rsplit(b"|", 1)
     need(len(key) == 32 and hmac.compare_digest(hmac.digest(key, message, "sha256").hex().encode(), mac),
          "host-signature")
-    version, registration, timestamp, free = message.decode("ascii").split("|")
-    need(version == "ep-running-d-v1" and registration == plan["registration"] and
+    version, registration, volume, echoed, timestamp, free = message.decode("ascii").split("|")
+    need(version == "ep-running-d-v2" and echoed == challenge and volume == plan["volumeSHA256"] and
+         timestamp.isdecimal() and free.isdecimal() and registration == plan["registration"] and
          0 <= time.time() - int(timestamp) <= 5, "stale-host")
     need(int(free) >= plan["minimumBytes"], "windows-capacity")
+    return dict(volumeSHA256=volume, freeBytes=int(free))
+
+
+def observation(plan):
+    challenge = digest(encode([plan, secrets.token_hex(32)]))
+    key = read(CONFIG / "host.key", 32)
+    raw = bridge.exchange(b"host " + challenge.encode(), 512)
+    return host(plan, raw, key, challenge)
 
 
 def inspect_guest(plan, receipt):
     args = SimpleNamespace(app_container=plan["app"], database_container=plan["database"],
                            minimum_free_bytes=plan["minimumBytes"], minimum_linux_inodes=plan["minimumInodes"],
-                           windows_volume=Path("/mnt/d"), receipt_sha256=plan["receiptSHA256"])
-    result = preflight.plan(args, receipt)
+                           windows_volume=None, receipt_sha256=plan["receiptSHA256"])
+    result = preflight.plan(args, receipt, observe_windows=lambda: observation(plan))
     need(result["boot"] == plan["boot"] and not result["pendingMigrations"] and
          result["appGeneration"] == dict(startedAt=plan["appStarted"], restartCount=0) and
          result["databaseGeneration"] == dict(startedAt=plan["databaseStarted"], restartCount=0),
@@ -205,6 +214,7 @@ def process(packet, root, signers, guard, inspect, call, notify=None, *, runtime
             def check():
                 require_current(plan, "approval-expired")
                 guard(plan)
+                require_current(plan, "approval-expired")
 
             check()
             if not done and state["intent"] is None:
@@ -252,7 +262,8 @@ def process(packet, root, signers, guard, inspect, call, notify=None, *, runtime
 
 def guard(plan):
     need(preflight.target_boot() == plan["boot"], "boot-drift")
-    host(plan, read(MAIL / "host.txt", 512), read(CONFIG / "host.key", 32))
+    observation(plan)
+    need(preflight.target_boot() == plan["boot"], "boot-drift")
 
 
 def main():
@@ -260,11 +271,13 @@ def main():
     try:
         preflight.target_boot()
         try:
-            raw = read(MAIL / "request.json", 2 * LIMIT)
+            raw = bridge.exchange(b"request", 2 * LIMIT)
         except FileNotFoundError:
             return 0
         def notify(state, plan):
-            report(state, plan, MAIL, CONFIG / "result_key")
+            report(state, plan, STATE, CONFIG / "result_key")
+            outcome = read(STATE / (state["approval"] + ".result.json"))
+            need(bridge.exchange(b"outcome " + outcome, 64) == b"received", "result-delivery")
 
         print(process(decode(raw), STATE, CONFIG / "allowed_signers", guard, inspect_guest, action, notify,
                       runtime_stop=RUNTIME_STOP))

@@ -202,10 +202,16 @@ def capacity(path, minimum_bytes, minimum_inodes=None):
     return result
 
 
-def plan(args, receipt):
+def plan(args, receipt, *, observe_windows=None):
     need(args.minimum_free_bytes > 0 and args.minimum_linux_inodes > 0, "capacity-policy")
     boot = target_boot()
-    backing = host_volume(args.windows_volume)
+    if observe_windows is None:
+        backing = host_volume(args.windows_volume)
+    else:
+        need(args.windows_volume is None, "multiple-volume-sources")
+        first_host = observe_windows()
+        backing = first_host["volumeSHA256"]
+        need(HEX.fullmatch(backing) and first_host["freeBytes"] >= args.minimum_free_bytes, "host-capacity")
     with docker_connection() as (docker, check):
         first = snapshot(docker, args.app_container, args.database_container, receipt["previousImageId"])
         sql = docker("exec", "-i", args.database_container, "psql", "-X", "-qAt", "--no-password", "-F", "\t",
@@ -214,9 +220,16 @@ def plan(args, receipt):
         pending = pending_migrations(sql, receipt)
         available = receipt["candidateImageId"] in docker("image", "ls", "-aq", "--no-trunc").splitlines()
         linux = capacity(first[0], args.minimum_free_bytes, args.minimum_linux_inodes)
-        windows = capacity(backing, args.minimum_free_bytes)
+        if observe_windows is None:
+            windows = capacity(backing, args.minimum_free_bytes)
+        else:
+            last_host = observe_windows()
+            free = min(first_host["freeBytes"], last_host["freeBytes"])
+            need(last_host["volumeSHA256"] == backing and free >= args.minimum_free_bytes, "host-capacity")
+            windows = {"freeBytes": free, "minimumBytes": args.minimum_free_bytes}
         need(snapshot(docker, args.app_container, args.database_container, receipt["previousImageId"]) == first and
-             target_boot() == boot and host_volume(args.windows_volume) == backing, "target-drift")
+             target_boot() == boot and (observe_windows is not None or host_volume(args.windows_volume) == backing),
+             "target-drift")
         check()
     _, app, database = first
     return {"status": "preflight-verified", "boot": boot, "dockerEngineID": ENGINE_ID,

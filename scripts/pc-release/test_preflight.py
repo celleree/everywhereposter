@@ -119,5 +119,33 @@ class PreflightTests(unittest.TestCase):
                         self.assertEqual(result["databaseGeneration"], {"startedAt": db[3], "restartCount": db[4]})
 
 
+    def test_host_samples_must_agree_and_clear_both_capacity_checks(self):
+        from contextlib import nullcontext
+        args = SimpleNamespace(app_container=APP, database_container=DB, windows_volume=None,
+                               minimum_free_bytes=400, minimum_linux_inodes=20, receipt_sha256=CHECKSUM)
+        snap = (Path("/"), (APP, APP_IMG, "running", "app", 0), (DB, NEW_IMG, "running", "db", 0))
+        sample = dict(volumeSHA256="a"*64, freeBytes=500)
+        low = sample | dict(freeBytes=300)
+        changed = sample | dict(volumeSHA256="b"*64)
+
+        def docker(*cmd, **kwargs):
+            return SQL if cmd[0] == "exec" else NEW_IMG
+
+        for first, last in ((low, sample), (sample, low), (sample, changed), (sample, sample | dict(freeBytes=600))):
+            with patch.object(preflight, "target_boot", return_value="boot"), patch.object(
+                    preflight, "docker_connection", return_value=nullcontext((docker, lambda: None))), patch.object(
+                    preflight, "snapshot", return_value=snap), patch.object(
+                    preflight, "capacity", return_value={"freeBytes": 900}), patch.object(
+                    preflight, "host_volume", side_effect=AssertionError):
+                samples = iter((first, last))
+                if last is changed or low in (first, last):
+                    with self.assertRaisesRegex(preflight.Stop, "host-capacity"):
+                        preflight.plan(args, RECEIPT, observe_windows=lambda: next(samples))
+                else:
+                    result = preflight.plan(args, RECEIPT, observe_windows=lambda: next(samples))
+                    self.assertEqual(result["windowsCapacity"], {"freeBytes":500, "minimumBytes":400})
+                    self.assertEqual(result["windowsVolume"], sample["volumeSHA256"])
+
+
 if __name__ == "__main__":
     unittest.main()
