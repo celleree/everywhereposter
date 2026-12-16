@@ -291,27 +291,28 @@ export const Menu: FC<{
     const findIntegration = integrations.find(
       (integration) => integration.id === id
     );
+    if (!findIntegration) return;
     modal.openModal({
       classNames: {
         modal: 'md',
       },
-      title: t('move_add_to_customer', 'Move / Add to customer'),
-      withCloseButton: false,
+      title: t('assign_brand', 'Assign brand'),
+      withCloseButton: true,
       closeOnEscape: true,
       closeOnClickOutside: true,
-      children: (
+      children: (close) => (
         <CustomerModal
-          // @ts-ignore
           integration={findIntegration}
           onClose={() => {
+            close();
             mutate();
-            toast.show(t('customer_updated', 'Customer Updated'), 'success');
+            toast.show(t('brand_updated', 'Brand updated'), 'success');
           }}
         />
       ),
     });
     setShow(false);
-  }, [integrations, t]);
+  }, [integrations, id, modal, mutate, toast, t]);
   const updateCredentials = useCallback(() => {
     modal.openModal({
       title: t('custom_url', 'Custom URL'),
@@ -543,7 +544,7 @@ export const Menu: FC<{
               </svg>
             </div>
             <div className="text-[14px]">
-              {t('move_add_to_customer', 'Move / add to customer')}
+              {t('assign_brand', 'Assign brand')}
             </div>
           </div>
           <div

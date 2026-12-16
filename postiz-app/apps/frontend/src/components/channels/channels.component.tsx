@@ -61,7 +61,7 @@ export function ChannelsComponent() {
     <CalendarContext.Provider value={{ ...calendar, integrations: channels, reloadCalendarView: reload }}>
       <div className="flex min-w-0 flex-1 flex-col gap-[16px] bg-newBgColorInner p-[20px] mobile:p-[16px]">
         <div className="flex flex-wrap items-center justify-between gap-[12px]">
-          <p>Manage your connected accounts, reconnect channels, and update their settings.</p>
+          <p>Use Assign brand in the channel menu to group accounts for posting.</p>
           <AddProviderButton update={reload} />
         </div>
         {issue && <p role="alert">{issue}</p>}
@@ -74,6 +74,11 @@ export function ChannelsComponent() {
                 <img src={channel.picture || '/no-picture.jpg'} alt="" width={40} height={40} className="rounded-[8px]" />
                 <div className="min-w-0 flex-1">
                   <h2 className="break-words font-[600]">{channel.name}</h2>
+                  {channel.customer?.name && (
+                    <span className="inline-block max-w-full break-words rounded-[8px] bg-newBgLineColor px-[8px] py-[3px] text-[12px] font-[600]">
+                      {channel.customer.name}
+                    </span>
+                  )}
                   <p className="text-[13px] break-words">{channel.identifier} · {channel.display}</p>
                   <p className="text-[13px]">{channel.refreshNeeded ? (channel.isCustomFields ? 'Update credentials in the channel menu' : 'Reconnect required') : channel.inBetweenSteps ? 'Setup incomplete' : channel.disabled ? 'Disabled' : 'Connected'}</p>
                 </div>

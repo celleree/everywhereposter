@@ -112,6 +112,31 @@ const GuidedPlatformIcon: FC<{
   );
 };
 
+const BrandSelection: FC<{
+  label: string;
+  accounts: Integrations[];
+  selectedIds: Set<string>;
+  disabled: boolean;
+  addAccount: (account: Integrations) => void;
+}> = ({ label, accounts, selectedIds, disabled, addAccount }) => {
+  const remaining = accounts.filter(({ id }) => !selectedIds.has(id));
+  const action = remaining.length
+    ? `Add ${remaining.length} ${remaining.length === 1 ? 'account' : 'accounts'}`
+    : 'All selected';
+
+  return (
+    <button
+      type="button"
+      disabled={disabled || !remaining.length}
+      aria-label={`${action} for ${label}`}
+      className="min-h-[44px] shrink-0 rounded-[9px] border border-newBorder px-[12px] text-[12px] font-[600] text-textColor hover:bg-boxHover disabled:opacity-60"
+      onClick={() => remaining.forEach(addAccount)}
+    >
+      {action}
+    </button>
+  );
+};
+
 export const GuidedComposerDestinations: FC<{
   disabled?: boolean;
 }> = ({ disabled = false }) => {
@@ -143,6 +168,11 @@ export const GuidedComposerDestinations: FC<{
   const selectedCount = availableIntegrations.filter((integration) =>
     selectedIds.has(integration.id)
   ).length;
+  const [groupBy, setGroupBy] = useState<'Brand' | 'Platform'>('Platform');
+  const hasBrands = availableIntegrations.some(
+    ({ customer }) => customer?.id && customer.name?.trim()
+  );
+  const byBrand = hasBrands && groupBy === 'Brand';
   const groupedIntegrations = useMemo(() => {
     const groups = new Map<
       string,
@@ -150,7 +180,12 @@ export const GuidedComposerDestinations: FC<{
     >();
 
     availableIntegrations.forEach((integration) => {
-      const identity = getGuidedPlatformIdentity(integration.identifier);
+      const { customer } = integration;
+      const identity = !byBrand
+        ? getGuidedPlatformIdentity(integration.identifier)
+        : customer?.id && customer.name?.trim()
+        ? { key: customer.id, label: customer.name }
+        : { key: '', label: 'No brand assigned' };
       const existingGroup = groups.get(identity.key);
 
       groups.set(identity.key, {
@@ -165,7 +200,7 @@ export const GuidedComposerDestinations: FC<{
     return Array.from(groups.values()).sort((left, right) =>
       left.identity.label.localeCompare(right.identity.label)
     );
-  }, [availableIntegrations]);
+  }, [availableIntegrations, byBrand]);
 
   const selectAll = () => {
     const currentSettings = new Map(
@@ -221,6 +256,32 @@ export const GuidedComposerDestinations: FC<{
           </div>
         </div>
 
+        {hasBrands && (
+          <div
+            role="group"
+            aria-label="Group accounts by"
+            className="mt-[16px] flex items-center gap-[6px] text-[13px] text-textColor"
+          >
+            <span className="me-[4px]">Group by</span>
+            {(['Platform', 'Brand'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={groupBy === mode}
+                disabled={disabled}
+                onClick={() => setGroupBy(mode)}
+                className={clsx(
+                  'min-h-[44px] rounded-[10px] border px-[16px] font-[600] disabled:opacity-50',
+                  groupBy === mode
+                    ? 'border-ai bg-newBgLineColor'
+                    : 'border-newBorder hover:bg-boxHover'
+                )}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        )}
         {availableIntegrations.length === 0 ? (
           <div className="mt-[16px] rounded-[12px] border border-dashed border-newBorder bg-newBgColor px-[16px] py-[28px] text-center">
             <div className="text-[14px] font-[700] text-textColor">
@@ -233,22 +294,30 @@ export const GuidedComposerDestinations: FC<{
         ) : (
           <div className="mt-[16px] flex flex-col gap-[18px]">
             {groupedIntegrations.map(
-              ({ identity, integrations: platformIntegrations }) => (
+              ({ identity, integrations: accounts }) => (
                 <section key={identity.key}>
                   <div className="mb-[6px] flex items-center justify-between gap-[10px]">
-                    <h3 className="text-[13px] font-[700] text-textColor">
+                    <h3 className="break-words min-w-0 text-[13px] font-[700] text-textColor">
                       {identity.label}
                     </h3>
-                    <span className="text-[11px] text-textColor/50">
-                      {platformIntegrations.length}{' '}
-                      {platformIntegrations.length === 1
-                        ? 'account'
-                        : 'accounts'}
-                    </span>
+                    {byBrand && identity.key ? (
+                      <BrandSelection
+                        label={identity.label}
+                        accounts={accounts}
+                        selectedIds={selectedIds}
+                        disabled={disabled}
+                        addAccount={(account) =>
+                          addOrRemoveSelectedIntegration(account, {})
+                        }
+                      />
+                    ) : (
+                      <span className="shrink-0 text-[11px] text-textColor/50">
+                        {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
+                      </span>
+                    )}
                   </div>
-
                   <div className="grid grid-cols-1 gap-[8px] md:grid-cols-2 xl:grid-cols-3">
-                    {platformIntegrations.map((integration) => {
+                    {accounts.map((integration) => {
                       const selected = selectedIds.has(integration.id);
                       const existingSettings = selectedIntegrations.find(
                         (item) => item.integration.id === integration.id
@@ -312,11 +381,16 @@ export const GuidedComposerDestinations: FC<{
                             </div>
                             <div
                               className="mt-[1px] truncate text-[12px] text-textColor/70"
-                              title={integration.display || platformName}
+                              title={byBrand && integration.display
+                                ? `${platformName} · ${integration.display}`
+                                : integration.display || platformName}
                             >
+                              {byBrand && integration.display && (
+                                <span className="font-[600]">{platformName} · </span>
+                              )}
                               {integration.display || platformName}
                             </div>
-                            {!!integration.customer?.name && (
+                            {!byBrand && !!integration.customer?.name && (
                               <div
                                 className="mt-[3px] inline-block max-w-full truncate rounded-full bg-newBgLineColor px-[7px] py-[2px] text-[10px] font-[600] uppercase tracking-[0.03em] text-textColor/70"
                                 title={integration.customer.name}
