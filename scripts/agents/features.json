@@ -2,6 +2,8 @@
   "composer-recovery": {
     "sources": [
       "apps/frontend/src/components/new-launch/composer.draft.recovery.tsx",
+      "apps/frontend/src/components/new-launch/composer.draft.storage.ts",
+      "apps/frontend/src/components/new-launch/composer.draft.hydration.ts",
       "libraries/helpers/src/utils/submission.status.ts",
       "libraries/nestjs-libraries/src/database/prisma/posts/publishing-submission.service.ts"
     ],
