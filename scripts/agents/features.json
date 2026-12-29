@@ -2,6 +2,7 @@
   "composer-recovery": {
     "sources": [
       "apps/frontend/src/components/new-launch/composer.draft.recovery.tsx",
+      "libraries/helpers/src/utils/submission.status.ts",
       "libraries/nestjs-libraries/src/database/prisma/posts/publishing-submission.service.ts"
     ],
     "dependencies": [
@@ -19,7 +20,8 @@
     "tests": [
       "tests/frontend/composer.draft.recovery.spec.tsx",
       "tests/frontend/create.post.composer.spec.tsx",
-      "tests/published-posts/publishing-submission.spec.ts"
+      "tests/published-posts/publishing-submission.spec.ts",
+      "tests/published-posts/submission-recovery.contract.spec.ts"
     ]
   },
   "composer-publish": {
@@ -30,13 +32,15 @@
     "dependencies": [
       "apps/frontend/src/components/new-launch/composer.draft.recovery.tsx",
       "apps/frontend/src/components/new-launch/guided.composer.shell.tsx",
+      "libraries/helpers/src/utils/submission.status.ts",
       "libraries/nestjs-libraries/src/database/prisma/posts/publishing-submission.service.ts"
     ],
     "rules": ["Keep the reviewed media, captions and destination identities bound to the submission."],
     "tests": [
       "tests/frontend/guided.composer.publish.spec.tsx",
       "tests/frontend/manage.modal.guided.publish.spec.tsx",
-      "tests/published-posts/publishing-submission.spec.ts"
+      "tests/published-posts/publishing-submission.spec.ts",
+      "tests/published-posts/submission-recovery.contract.spec.ts"
     ]
   },
   "composer-review": {

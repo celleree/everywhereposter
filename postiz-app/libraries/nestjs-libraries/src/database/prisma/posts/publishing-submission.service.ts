@@ -21,13 +21,12 @@ import {
   organizationId as organizationAttribute,
   postId as postAttribute,
 } from '../../../temporal/temporal.search.attribute';
-const CLOSED_WORKFLOW_STATES = [
-  'COMPLETED',
-  'FAILED',
-  'CANCELLED',
-  'TERMINATED',
-  'TIMED_OUT',
-];
+import {
+  CLOSED_WORKFLOW_STATES,
+  type SubmissionDestination,
+  type SubmissionStatus,
+  validSubmissionAction,
+} from '@gitroom/helpers/utils/submission.status';
 
 // Property order and client draft IDs are not publication content. Immediate
 // publication uses the reservation time, not a new client clock on each replay.
@@ -296,14 +295,18 @@ export class PublishingSubmissionService {
     }
   }
 
-  async reconcile(organizationId: string, attemptId: string, resume = false) {
+  async reconcile(
+    organizationId: string,
+    attemptId: string,
+    resume = false
+  ): Promise<SubmissionStatus> {
     let attempt = await this.load(organizationId, attemptId);
     if (resume) {
       await this.dispatch(attempt.destinations);
       attempt = await this.load(organizationId, attemptId);
     }
     const destinations = await Promise.all(
-      attempt.destinations.map(async (destination) => {
+      attempt.destinations.map(async (destination): Promise<SubmissionDestination> => {
         const post = destination.post;
         const reconnect =
           post.integration.refreshNeeded || post.integration.inBetweenSteps;
@@ -356,6 +359,14 @@ export class PublishingSubmissionService {
         };
       })
     );
+    // Reconnection can override a pending or failed destination's status.
+    // Resume and retry can dispatch siblings, so keep the same attempt-wide
+    // lock as a rejected response while still showing each account's status.
+    if (destinations.some(item => !validSubmissionAction(item))) {
+      for (const item of destinations) {
+        if (item.recoverability !== 'complete') item.recoverability = 'locked';
+      }
+    }
     return { submissionId: attempt.attemptId, destinations };
   }
 

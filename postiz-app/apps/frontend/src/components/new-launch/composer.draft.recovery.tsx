@@ -9,6 +9,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {
+  readSubmissionStatus,
+  type SubmissionDestination,
+  type SubmissionStatus,
+} from '@gitroom/helpers/utils/submission.status';
 import dayjs from 'dayjs';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useUser } from '@gitroom/frontend/components/layout/user.context';
@@ -20,6 +25,7 @@ import {
   GUIDED_COMPOSER_STEPS,
 } from './guided.composer.store';
 
+export { readSubmissionStatus };
 export const INTERRUPTED_GENERATION =
   'Caption generation was interrupted. Your saved edits are retained. Continue when you are ready to try again.';
 const STORAGE_PREFIX = 'everywhereposter:create-draft:v1:';
@@ -73,37 +79,11 @@ export function readImmediateReceipt(raw: string | null): Journal | null {
   }
   return value;
 }
-type SubmissionStatus = {
-  submissionId: string;
-  destinations: Array<{ integrationId: string; postId: string; generation: number;
-    state: string; providerState: string; postState: string; workflowState: string; recoverability: string }>;
-};
-const submissionLabels: Record<string, string> = {
+const submissionLabels: Record<SubmissionDestination['state'], string> = {
   unavailable: 'Unavailable', uncertain: 'Outcome unconfirmed', published: 'Published',
   'reconnect-required': 'Reconnect account', 'failed-before-provider': 'Stopped before publishing',
   failed: 'Needs review', processing: 'Processing',
 };
-export function readSubmissionStatus(value: any, journal: Journal): SubmissionStatus {
-  const ids = new Set(journal.destinationIds);
-  if (!value || value.submissionId !== journal.attemptId || !Array.isArray(value.destinations) ||
-      value.destinations.length !== ids.size || !ids.size ||
-      new Set(value.destinations.map((item: any) => item?.postId)).size !== ids.size ||
-      !value.destinations.every((item: any) => item && ids.delete(item.integrationId) &&
-        typeof item.postId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(item.postId) &&
-        Number.isSafeInteger(item.generation) && item.generation > 0 &&
-        ['READY', 'IN_FLIGHT', 'UNCERTAIN', 'SUCCEEDED'].includes(item.providerState) &&
-        typeof item.postState === 'string' && typeof item.workflowState === 'string' &&
-        ['unavailable', 'uncertain', 'published', 'reconnect-required', 'failed-before-provider', 'failed', 'processing'].includes(item.state) &&
-        (item.recoverability === 'locked' ||
-          (item.recoverability === 'complete' && item.state === 'published' && item.providerState === 'SUCCEEDED' && item.postState === 'PUBLISHED') ||
-          (item.providerState === 'READY' &&
-            ((item.recoverability === 'resume-dispatch' && item.state === 'processing' && item.postState === 'QUEUE') ||
-             (item.recoverability === 'retry-before-provider' && item.state === 'failed-before-provider' &&
-              ['COMPLETED', 'FAILED', 'CANCELLED', 'TERMINATED', 'TIMED_OUT'].includes(item.workflowState))))))) {
-    throw new Error('The publishing status could not be verified. Your attempt remains locked.');
-  }
-  return value;
-}
 type StoredDestination = {
   id: string;
   settings: Record<string, unknown>;
