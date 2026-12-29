@@ -42,19 +42,9 @@ For the current release objective and active workstreams, use `docs/brain/CURREN
 
 ## Repository routing
 
-Use `docs/brain/REPOSITORY_ROUTING.md` as the default subsystem map. Start with the smallest listed area and expand only when evidence requires it.
+For the guided composer, run `pnpm --dir postiz-app --silent agent:context` to list mapped features. Append a feature such as `composer-recovery` for its entry points, dependencies, rules and focused tests. Use `pnpm --dir postiz-app agent:test --changed` to run mapped checks. Review uncovered files separately.
 
-At a high level:
-
-- frontend / guided composer -> `postiz-app/apps/frontend/`
-- backend API -> `postiz-app/apps/backend/src/api/`
-- orchestration / Temporal -> `postiz-app/apps/orchestrator/`
-- shared backend/product services -> `postiz-app/libraries/nestjs-libraries/`
-- focused tests -> `postiz-app/tests/`
-- CI / deployment -> `.github/workflows/`, `scripts/`, Docker/Compose files
-- product/current-work/agent memory -> `docs/brain/`
-
-Do not search every provider or service when the failing route/component already identifies the relevant path.
+Use [repository routing](docs/brain/REPOSITORY_ROUTING.md) for other areas and coverage limits. The map does not set edit scope or replace required checks.
 
 ## Default workflow
 

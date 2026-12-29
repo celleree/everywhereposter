@@ -5,6 +5,7 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compare } from './compare-tasks.mjs';
 import { changedPaths, context, features, plan, select } from './feature.mjs';
 
 test('every mapped source, dependency, config and spec exists and has a runner', () => {
@@ -58,4 +59,18 @@ test('bad input cannot invoke Jest or return a successful check', () => {
   const result = spawnSync(process.execPath, [entry, 'test', '--all'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Unknown feature/);
+});
+
+test('compare matched work without estimating missing measurements or echoing private data', () => {
+  const baseline = { classId: 'composer', checkId: 'unit', durationMs: 42, reviewFindings: 1, repairCount: 0 };
+  const candidate = { ...baseline, durationMs: 22, reviewFindings: 0, output_tokens: 20, private: 'omitted' };
+  const result = compare({ baseline, candidate });
+  assert.equal(result.durationMs.change, -20);
+  assert.equal(result.reviewFindings.change, -1);
+  assert.equal(result.repairCount.change, 0);
+  assert.deepEqual(result.output_tokens, { before: null, after: 20, change: null });
+  assert.equal(result.private, undefined);
+  for (const invalid of [{ classId: 'other' }, { checkId: 'other' }, { input_tokens: -1 }]) {
+    assert.throws(() => compare({ baseline, candidate: { ...candidate, ...invalid } }));
+  }
 });

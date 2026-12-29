@@ -5,8 +5,20 @@ Use this file to choose the smallest initial file set for an EverywherePoster ta
 ## Product and workflow UI
 
 - Main application frontend: `postiz-app/apps/frontend/`
-- Guided composer / create flow: start in `postiz-app/apps/frontend/src/components/create/` and `postiz-app/apps/frontend/src/components/new-launch/`, then load only the relevant focused frontend tests.
-- Account connection / social destination UI: start from the frontend integration/account components plus the backend integrations route only when server behavior is involved.
+- For the guided composer, use the [feature map](../../scripts/agents/features.json) from `postiz-app/`. Start with `sources`. Open `dependencies` only when the behavior crosses that boundary. For unmapped Create flows, start at `apps/frontend/src/components/create/create.post.composer.tsx` and follow the relevant imports.
+
+```sh
+pnpm --silent agent:context
+pnpm --silent agent:context composer-recovery
+pnpm agent:test composer-recovery
+pnpm agent:test --changed
+```
+
+The last command uses the merge base with local `origin/main`, current worktree and non-ignored untracked paths. It runs each mapped spec once and reports unmapped paths. No matching feature or a missing mapped file fails the command. Check uncovered paths separately, including browser or database fixtures when applicable. Required CI is unchanged. Update the map alongside moves and run `node --test scripts/agents/feature.test.mjs` from the repository root.
+
+## Account connection UI
+
+Start from the frontend integration/account components plus the backend integrations route only when server behavior is involved.
 
 ## Authentication and accounts
 
