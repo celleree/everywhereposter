@@ -1,0 +1,58 @@
+{
+  "composer-recovery": {
+    "sources": [
+      "apps/frontend/src/components/new-launch/composer.draft.recovery.tsx",
+      "libraries/nestjs-libraries/src/database/prisma/posts/publishing-submission.service.ts"
+    ],
+    "dependencies": [
+      "apps/frontend/src/components/create/create.post.composer.tsx",
+      "apps/frontend/src/components/new-launch/guided.composer.store.ts",
+      "apps/frontend/src/components/new-launch/store.ts",
+      "apps/backend/src/api/routes/posts.controller.ts",
+      "libraries/nestjs-libraries/src/database/prisma/posts/posts.service.ts"
+    ],
+    "rules": [
+      "Keep drafts scoped to the user and organization. Retain unreadable drafts.",
+      "Refresh status with GET. Never resubmit to recover a lost acknowledgement.",
+      "Keep uncertain outcomes locked. Only offer a verified recovery action."
+    ],
+    "tests": [
+      "tests/frontend/composer.draft.recovery.spec.tsx",
+      "tests/frontend/create.post.composer.spec.tsx",
+      "tests/published-posts/publishing-submission.spec.ts"
+    ]
+  },
+  "composer-publish": {
+    "sources": [
+      "apps/frontend/src/components/new-launch/guided.composer.publish.tsx",
+      "apps/frontend/src/components/new-launch/manage.modal.tsx"
+    ],
+    "dependencies": [
+      "apps/frontend/src/components/new-launch/composer.draft.recovery.tsx",
+      "apps/frontend/src/components/new-launch/guided.composer.shell.tsx",
+      "libraries/nestjs-libraries/src/database/prisma/posts/publishing-submission.service.ts"
+    ],
+    "rules": ["Keep the reviewed media, captions and destination identities bound to the submission."],
+    "tests": [
+      "tests/frontend/guided.composer.publish.spec.tsx",
+      "tests/frontend/manage.modal.guided.publish.spec.tsx",
+      "tests/published-posts/publishing-submission.spec.ts"
+    ]
+  },
+  "composer-review": {
+    "sources": [
+      "apps/frontend/src/components/new-launch/guided.composer.review.tsx",
+      "apps/frontend/src/components/new-launch/guided.review.media.ts"
+    ],
+    "dependencies": [
+      "apps/frontend/src/components/new-launch/guided.composer.shell.tsx",
+      "apps/frontend/src/components/new-launch/guided.composer.store.ts"
+    ],
+    "rules": ["Keep edits and media overrides scoped to their selected destination."],
+    "tests": [
+      "tests/frontend/guided.composer.review.spec.tsx",
+      "tests/frontend/guided.composer.selection.reconciliation.spec.tsx",
+      "tests/frontend/guided.composer.shell.spec.tsx"
+    ]
+  }
+}
