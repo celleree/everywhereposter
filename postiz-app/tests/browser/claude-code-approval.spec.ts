@@ -4,23 +4,40 @@ test.skip(process.env.EP_CLAUDE_BROWSER !== '1', 'isolated Claude Code fixture o
 
 test('Consent matches the validated client and requested scopes', async ({ page }) => {
   await page.route('**/backend-api/oauth/authorize?*', route => {
-    const clientId = new URL(route.request().url()).searchParams.get('client_id');
-    return route.fulfill({ json: { app: { name: 'Test client', clientId } } });
+    const params = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: { app: {
+      name: 'Test client', clientId: params.get('client_id'), redirectUrl: params.get('redirect_uri'),
+    } } });
   });
-  for (const [client, scope, library, upload] of [
-    ['pcc_fixture', 'posts:write', true, false],
-    ['pcl_fixture', 'posts:write', true, false],
-    ['pcg_fixture', 'posts:write', true, false],
-    ['chatgpt_fixture', 'posts:write', false, true],
-    ['pcc_fixture', 'accounts:read', false, false],
+  for (const [client, scope, redirect, library, upload] of [
+    ['pcc_fixture', 'posts:write', 'http://localhost:48167/callback', true, false],
+    ['pcl_fixture', 'posts:write', 'https://claude.ai/api/mcp/auth_callback', true, false],
+    ['pcg_fixture', 'posts:write', 'https://www.cursor.com/agents/mcp/oauth/callback', true, false],
+    ['pcg_fixture', 'posts:write', 'http://localhost:8787/callback', true, false],
+    ['chatgpt_fixture', 'posts:write', 'https://chatgpt.com/connector_platform_oauth_redirect', false, true],
+    ['pcc_fixture', 'accounts:read', 'http://localhost:48167/callback', false, false],
   ] as const) {
-    await page.goto('/oauth/authorize?response_type=code&client_id=' + client + '&scope=' + scope);
+    const params = new URLSearchParams({ response_type: 'code', client_id: client, scope, redirect_uri: redirect });
+    await page.goto('/oauth/authorize?' + params);
     await expect(page.getByRole('button', { name: 'Authorize', exact: true })).toBeVisible();
+    await expect(page.getByText(new URL(redirect).host, { exact: true })).toBeVisible();
     await expect(page.getByText(/List filenames, IDs and file types/)).toHaveCount(Number(library));
     await expect(page.getByText(/approve each batch/)).toHaveCount(Number(library));
     await expect(page.getByText(/Upload media and publish/)).toHaveCount(Number(upload));
     await expect(page.getByText('Read your connected social accounts')).toHaveCount(Number(scope === 'accounts:read'));
   }
+});
+
+test('Consent blocks a callback that differs from the validated destination', async ({ page }) => {
+  await page.route('**/backend-api/oauth/authorize?*', route => route.fulfill({ json: {
+    app: { name: 'Grok Bot', clientId: 'pcg_fixture', redirectUrl: 'https://www.cursor.com/agents/mcp/oauth/callback' },
+  } }));
+  const params = new URLSearchParams({
+    response_type: 'code', client_id: 'pcg_fixture', scope: 'posts:write', redirect_uri: 'http://localhost:8787/callback',
+  });
+  await page.goto('/oauth/authorize?' + params);
+  await expect(page.getByText('Authorization Error')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Authorize', exact: true })).toHaveCount(0);
 });
 
 test('Approved Apps distinguishes same-day Claude grants and revokes only the chosen workspace', async ({ page, isMobile }) => {

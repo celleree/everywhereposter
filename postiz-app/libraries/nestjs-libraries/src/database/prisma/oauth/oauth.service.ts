@@ -212,7 +212,8 @@ export class OAuthService {
         HttpStatus.BAD_REQUEST
       );
     }
-    return app;
+    // Consent and both callbacks must use the exact URI validated for this request.
+    return { ...app, redirectUrl: request.redirect_uri };
   }
 
   async createAuthorizationCode(

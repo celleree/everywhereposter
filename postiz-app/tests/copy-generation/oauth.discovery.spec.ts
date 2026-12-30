@@ -9,7 +9,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { createHash } from 'crypto';
 import { startMcp } from '@gitroom/nestjs-libraries/chat/start.mcp';
-import { OAuthService, getOAuthIssuer } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAuthService, getOAuthIssuer, GROK_WEB_REDIRECT_URI, GROK_DESKTOP_REDIRECT_URI } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { OAuthAuthorizedController, OAuthController } from '../../apps/backend/src/api/routes/oauth.controller';
 
 const origin = 'https://server.test';
@@ -114,6 +114,53 @@ describe('public OAuth discovery and issuer callbacks', () => {
       expect(exchangeCodeForToken).toHaveBeenCalledWith(expect.objectContaining(body));
     } finally { await app.close(); }
   });
+  it.each([GROK_WEB_REDIRECT_URI, GROK_DESKTOP_REDIRECT_URI])(
+    'keeps the selected Grok callback %s through consent, denial, approval and token exchange',
+    async (redirect_uri) => {
+      process.env.JWT_SECRET = 'oauth-test-only-secret';
+      const repository = {
+        createApp: jest.fn(), getAppByClientId: jest.fn(), createAuthorization: jest.fn(),
+        findByCode: jest.fn(), exchangeCodeForToken: jest.fn().mockResolvedValue({ count: 1 }),
+      };
+      const service = new OAuthService(repository as any);
+      const client = await service.createGrokCredential('org', false);
+      repository.getAppByClientId.mockResolvedValue({ id: 'app', ...repository.createApp.mock.calls[0][1] });
+      const controller = new OAuthController(service);
+      const consent = new OAuthAuthorizedController(service);
+      const verifier = 'a'.repeat(43);
+      const request = {
+        client_id: client.clientId, response_type: 'code', redirect_uri, scope: 'accounts:read', resource,
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256', state: 'opaque & state',
+      };
+      expect((await controller.authorize(request)).app.redirectUrl).toBe(redirect_uri);
+      for (const action of ['deny', 'approve'] as const) {
+        const result = await consent.approveOrDeny({ ...request, action }, { id: 'user' } as any, { id: 'org' } as any);
+        const url = new URL(result.redirect);
+        expect(url.origin + url.pathname).toBe(redirect_uri);
+        expect(url.searchParams.get('state')).toBe(request.state);
+        expect(url.searchParams.get('iss')).toBe(issuer);
+        if (action === 'deny') {
+          expect(url.searchParams.get('error')).toBe('access_denied');
+          expect(url.searchParams.has('code')).toBe(false);
+          expect(repository.createAuthorization).not.toHaveBeenCalled();
+          continue;
+        }
+        const grant = repository.createAuthorization.mock.calls[0][0];
+        expect(grant.redirectUri).toBe(redirect_uri);
+        repository.findByCode.mockResolvedValue(grant);
+        const exchange = {
+          client_id: client.clientId, client_secret: client.clientSecret, grant_type: 'authorization_code',
+          code: url.searchParams.get('code')!, code_verifier: verifier, resource, redirect_uri,
+        };
+        expect(exchange.code).toBeTruthy();
+        const other = redirect_uri === GROK_WEB_REDIRECT_URI ? GROK_DESKTOP_REDIRECT_URI : GROK_WEB_REDIRECT_URI;
+        await expect(controller.token({ ...exchange, redirect_uri: other })).rejects.toThrow();
+        expect(repository.exchangeCodeForToken).not.toHaveBeenCalled();
+        await expect(controller.token(exchange)).resolves.toMatchObject({ token_type: 'bearer' });
+      }
+    }
+  );
   it.each(['approve', 'deny'] as const)('identifies the issuer in the %s callback and preserves state', async (action) => {
     const redirect = 'https://client.test/callback';
     const repository = {
