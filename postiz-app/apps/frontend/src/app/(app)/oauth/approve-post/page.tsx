@@ -30,7 +30,7 @@ export default function ApproveClaudePostPage() {
   useEffect(() => {
     const ref = window.location.hash.slice(1);
     if (!/^[a-f0-9-]{36}$/i.test(ref)) {
-      setError('Open the approval link from Claude Code.');
+      setError('Open the approval link from Claude or Grok Bot.');
       return;
     }
     let active = true;
@@ -42,7 +42,7 @@ export default function ApproveClaudePostPage() {
         const data = await response.json();
         if (active) setReview(data);
       } catch {
-        if (active) setError('This preview is unavailable. Sign in to the workspace and user account that connected Claude, or ask Claude to prepare the post again.');
+        if (active) setError('This preview is unavailable. Sign in to the workspace and user account that connected this assistant, or ask it to prepare the post again.');
       }
     })();
     return () => { active = false; };
@@ -56,7 +56,7 @@ export default function ApproveClaudePostPage() {
       if (!response.ok) throw new Error();
       setApproved(true);
     } catch {
-      setError('Approval failed. The preview may have expired. Ask Claude to prepare it again.');
+      setError('Approval failed. The preview may have expired. Ask the assistant to prepare it again.');
     } finally {
       setBusy(false);
     }
@@ -64,12 +64,12 @@ export default function ApproveClaudePostPage() {
 
   return (
     <main className="mx-auto w-full max-w-[760px] p-[24px] flex flex-col gap-[16px]">
-      <h1 className="text-[24px] font-[600]">Review Claude Code post</h1>
+      <h1 className="text-[24px] font-[600]">Review post</h1>
       {error && <p role="alert">{error}</p>}
       {!error && !review && <p role="status">Loading preview…</p>}
       {review && (
         <>
-          <p>{review.preview.type === 'now' ? 'Publish as soon as Claude sends the approved batch.' :
+          <p>{review.preview.type === 'now' ? 'Publish as soon as the assistant sends the approved batch.' :
             'Scheduled for ' + new Date(review.preview.date).toLocaleString() + ' in your local time (' + review.preview.date + ').'}</p>
           {review.destinations.map((destination) => {
             const post = review.preview.posts.find((post) => post.integrationId === destination.id);
@@ -91,7 +91,7 @@ export default function ApproveClaudePostPage() {
               </section>
             );
           })}
-          {approved ? <p role="status">Approved. Return to Claude Code and tell it to publish this batch.</p> : (
+          {approved ? <p role="status">Approved. Return to the assistant and tell it to publish this batch.</p> : (
             <div>
               <button type="button" className="rounded-[8px] bg-btnPrimary text-white px-[16px] py-[10px]" disabled={busy} onClick={approve}>
                 {busy ? 'Approving…' : 'Approve this batch'}

@@ -19,14 +19,15 @@ export class OAuthAppController {
   // The general policy check can allow all actions when billing is disabled.
   private assertClaudeAdmin(
     org: Organization & { users?: { role: string; disabled: boolean }[] },
-    workspaceId: string | undefined
+    workspaceId: string | undefined,
+    client = 'Claude Code'
   ) {
     const membership = org.users?.[0];
     if (!membership || membership.disabled || !['ADMIN', 'SUPERADMIN'].includes(membership.role)) {
       throw new ForbiddenException('Workspace administrator required');
     }
     if (!workspaceId || workspaceId !== org.id) {
-      throw new ConflictException('Workspace changed. Refresh before managing Claude Code credentials.');
+      throw new ConflictException(`Workspace changed. Refresh before managing ${client} credentials.`);
     }
   }
 
@@ -51,6 +52,52 @@ export class OAuthAppController {
   async replaceClaudeApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
     this.assertClaudeAdmin(org, workspaceId);
     return this._oauthService.createClaudeCredential(org.id, true);
+  }
+
+  @Get('/claude-connector')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async getClaudeConnectorApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Claude');
+    return (await this._oauthService.getClaudeConnectorApp(org.id)) ?? { configured: false };
+  }
+
+  @Post('/claude-connector')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async createClaudeConnectorApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Claude');
+    return this._oauthService.createClaudeConnectorCredential(org.id, false);
+  }
+
+  @Put('/claude-connector')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async replaceClaudeConnectorApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Claude');
+    return this._oauthService.createClaudeConnectorCredential(org.id, true);
+  }
+
+  @Get('/grok-bot')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async getGrokApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Grok Bot');
+    return (await this._oauthService.getGrokApp(org.id)) ?? { configured: false };
+  }
+
+  @Post('/grok-bot')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async createGrokApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Grok Bot');
+    return this._oauthService.createGrokCredential(org.id, false);
+  }
+
+  @Put('/grok-bot')
+  @Header('Cache-Control', 'no-store')
+  @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
+  async replaceGrokApp(@GetOrgFromRequest() org: Organization, @Query('workspaceId') workspaceId?: string) {
+    this.assertClaudeAdmin(org, workspaceId, 'Grok Bot');
+    return this._oauthService.createGrokCredential(org.id, true);
   }
 
   @Get('/')

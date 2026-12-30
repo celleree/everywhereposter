@@ -12,15 +12,23 @@ export class OAuthRepository {
 
   getAppByOrgId(orgId: string) {
     return this._oauthApp.model.oAuthApp.findFirst({
-      where: {
-        organizationId: orgId,
-        deletedAt: null,
-        clientId: { not: { startsWith: 'pcc_' } },
-      },
+      where: this.chatGptAppWhere(orgId),
       include: {
         picture: true,
       },
     });
+  }
+
+  private chatGptAppWhere(orgId: string) {
+    return {
+      organizationId: orgId,
+      deletedAt: null,
+      NOT: [
+        { clientId: { startsWith: 'pcc_' } },
+        { clientId: { startsWith: 'pcl_' } },
+        { clientId: { startsWith: 'pcg_' } },
+      ],
+    };
   }
 
   getAppByClientId(clientId: string) {
@@ -87,11 +95,7 @@ export class OAuthRepository {
     }
   ) {
     const app = await this._oauthApp.model.oAuthApp.findFirst({
-      where: {
-        organizationId: orgId,
-        deletedAt: null,
-        clientId: { not: { startsWith: 'pcc_' } },
-      },
+      where: this.chatGptAppWhere(orgId),
     });
     if (!app) {
       return null;
@@ -107,11 +111,7 @@ export class OAuthRepository {
 
   async deleteApp(orgId: string) {
     const app = await this._oauthApp.model.oAuthApp.findFirst({
-      where: {
-        organizationId: orgId,
-        deletedAt: null,
-        clientId: { not: { startsWith: 'pcc_' } },
-      },
+      where: this.chatGptAppWhere(orgId),
     });
     if (!app) {
       return null;
@@ -126,11 +126,7 @@ export class OAuthRepository {
 
   async updateClientSecret(orgId: string, newSecret: string) {
     const app = await this._oauthApp.model.oAuthApp.findFirst({
-      where: {
-        organizationId: orgId,
-        deletedAt: null,
-        clientId: { not: { startsWith: 'pcc_' } },
-      },
+      where: this.chatGptAppWhere(orgId),
     });
     if (!app) {
       return null;

@@ -9,7 +9,7 @@ jest.mock('@gitroom/nestjs-libraries/chat/mastra.service', () => ({ MastraServic
 jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.service', () => ({ OrganizationService: class OrganizationService {} }));
 jest.mock('@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service', () => ({
   OAuthService: class OAuthService {}, OAUTH_SCOPES: ['accounts:read', 'posts:write'],
-  isClaudeOAuthClient: (clientId?: string) => clientId?.startsWith('pcc_') === true,
+  requiresBrowserPostApproval: (clientId?: string) => /^(pcc_|pcl_|pcg_)/.test(clientId || ''),
   parseOAuthScopes: (scope: string) => scope.split(' '),
   getMcpResource: () => 'https://server.test/api/mcp-oauth', getOAuthIssuer: () => 'https://server.test/api',
 }));
@@ -19,7 +19,9 @@ jest.mock('@gitroom/nestjs-libraries/database/prisma/posts/posts.service', () =>
 jest.mock('@gitroom/backend/services/auth/permissions/permissions.service', () => ({ PermissionsService: class PermissionsService {} }));
 jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({ ioRedis: {} }));
 jest.mock('@gitroom/nestjs-libraries/chat/oauth-publishing.tools', () => ({
-  createOAuthPublishingTools: () => ({ readTools: { read: {} }, writeTools: { write: {} } }),
+  createOAuthPublishingTools: () => ({
+    readTools: { read: {} }, writeTools: { write: {}, prepare_post: {}, publish_post: {} }, claudePreparePost: {},
+  }),
 }));
 jest.mock('@gitroom/nestjs-libraries/chat/oauth-middleware', () => ({
   createOAuthMiddleware: () => async () => ({ proceed: true, tokenValidation: { subject: 'pos_fixture' } }),

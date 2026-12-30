@@ -7,6 +7,11 @@ import { Logo } from '@gitroom/frontend/components/new-layout/logo';
 
 export default function OAuthAuthorizePage() {
   const searchParams = useSearchParams();
+  // A new authorization request must not reuse a previous consent screen.
+  return <ConsentForm key={searchParams.toString()} searchParams={searchParams} />;
+}
+
+function ConsentForm({ searchParams }: { searchParams: URLSearchParams }) {
   const fetch = useFetch();
   const [appInfo, setAppInfo] = useState<any>(null);
   const [error, setError] = useState('');
@@ -43,7 +48,13 @@ export default function OAuthAuthorizePage() {
         if (data.statusCode && data.statusCode >= 400) {
           setError(data.message || 'Invalid OAuth request');
         } else {
-          setAppInfo(data);
+          const { app } = data;
+          if (app.clientId !== clientId || app.redirectUrl !== authorization.redirect_uri) {
+            throw new Error('OAuth destination mismatch');
+          }
+          const redirectHost = new URL(app.redirectUrl).host;
+          if (!redirectHost) throw new Error('Missing OAuth destination');
+          setAppInfo({ app, redirectHost });
         }
         setLoading(false);
       })
@@ -187,7 +198,7 @@ export default function OAuthAuthorizePage() {
                 <li>Read your connected social accounts</li>
               )}
               {authorization.scope?.split(' ').includes('posts:write') && (
-                appInfo.app.clientId?.startsWith('pcc_') ? (
+                /^(pcc_|pcl_|pcg_)/.test(appInfo.app.clientId || '') ? (
                   <>
                     <li>List filenames, IDs and file types in your workspace’s Media Library before you approve a post</li>
                     <li>Publish or schedule posts using your library media or text after you approve each batch in EverywherePoster</li>
@@ -198,6 +209,11 @@ export default function OAuthAuthorizePage() {
               )}
             </ul>
           </div>
+
+          <p className="text-[14px]">
+            After you authorize or deny access, you’ll return to{' '}
+            <strong className="break-all" dir="ltr">{appInfo.redirectHost}</strong>.
+          </p>
 
           <div className="flex gap-[12px]">
             <button

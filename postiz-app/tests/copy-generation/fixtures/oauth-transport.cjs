@@ -1,5 +1,5 @@
 // Native Node loads the real MCP SDK's ESM dependencies; Jest runs this fixture
-// in a child process. Only unrelated agent construction/password hashing is stubbed.
+// in a child process with synthetic grants, storage and provider dependencies.
 const assert = require('node:assert/strict');
 const Module = require('node:module');
 const originalLoad = Module._load;
@@ -10,13 +10,24 @@ Module._load = function(name, ...args) {
 };
 const express = require('express');
 const { startMcp } = require('../../../libraries/nestjs-libraries/src/chat/start.mcp.ts');
+const { createPublishingConfirmation } = require('../../../libraries/nestjs-libraries/src/chat/oauth-publishing-confirmation.ts');
+// The isolated child loaded the in-memory Redis implementation with REDIS_URL unset.
+process.env.REDIS_URL = 'in-memory-fixture';
+process.env.JWT_SECRET = 'synthetic-post-confirmation-test';
 const tokens = { pos_read: 'accounts:read', pos_write: 'posts:write', pos_both: 'accounts:read posts:write' };
 (async () => {
   const app = express(); app.use(express.json());
   await startMcp({
     get: (provider) => {
       if (provider.name === 'MastraService') return { mastra: async () => ({ getAgent: () => ({ listTools: async () => ({}) }) }) };
-      if (provider.name === 'OAuthService') return { getOrgByOAuthToken: async (token) => tokens[token] ? { id: token, scope: tokens[token], organization: { id: token } } : null };
+      if (provider.name === 'OAuthService') return { getOrgByOAuthToken: async (token) => {
+        if (['pos_pcl', 'pos_pcg'].includes(token)) return {
+          id: token, userId: 'user', scope: 'posts:write', organization: { id: 'org' },
+          oauthApp: { clientId: token.slice(4) + '_fixture' },
+        };
+        return tokens[token] ? { id: token, scope: tokens[token], organization: { id: token } } : null;
+      } };
+      if (provider.name === 'PermissionsService') return { check: async () => { throw new Error('private-dependency-detail'); } };
       return { getIntegrationsList: async (org) => [{ id: `${org}-account`, providerIdentifier: 'linkedin', name: 'Account', token: 'secret', disabled: false, refreshNeeded: false, inBetweenSteps: false }] };
     }, use: app.use.bind(app),
   });
@@ -32,6 +43,27 @@ const tokens = { pos_read: 'accounts:read', pos_write: 'posts:write', pos_both: 
   }
   const initialize = (token) => rpc(token, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   try {
+    for (const token of ['pos_pcl', 'pos_pcg']) {
+      const { session } = await initialize(token);
+      const preview = { type: 'now', date: '2030-01-01T00:00:00Z', posts: [
+        { integrationId: 'channel', content: 'unpublished-fixture-caption', mediaIds: [], settings: {} },
+      ] };
+      const confirmationId = createPublishingConfirmation({ grantId: token, organizationId: 'org' }, preview, {});
+      const publish = { preview, confirmationId, confirmed: true };
+      for (const [name, args, expected] of [
+        ['publish_post', publish, /approve this exact batch/],
+        ['publish_post', { ...publish, confirmed: false }, /Invalid post batch/],
+        ['prepare_post', preview, /Could not process this batch/],
+        ['prepare_post', { ...preview, type: 'unknown' }, /Invalid post batch/],
+      ]) {
+        const { data } = await rpc(token, 'tools/call', { name, arguments: args }, session);
+        assert.equal(data.result.isError, true);
+        const reply = JSON.stringify(data);
+        assert(!reply.includes(confirmationId));
+        assert.doesNotMatch(reply, /unpublished-fixture-caption|private-dependency-detail|argsJson/);
+        assert.match(reply, expected);
+      }
+    }
     for (const token of Object.keys(tokens)) {
       const { session } = await initialize(token);
       const { data } = await rpc(token, 'tools/list', {}, session);

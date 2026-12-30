@@ -2,13 +2,15 @@ import { ForbiddenException, INestApplication } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { MCPServer } from '@mastra/mcp';
+import type { Tool, ValidationError } from '@mastra/core/tools';
 import { randomUUID } from 'crypto';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
-import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService, isClaudeOAuthClient } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService, requiresBrowserPostApproval } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { runWithContext } from './async.storage';
 import { createOAuthMiddleware } from './oauth-middleware';
-import { createOAuthPublishingTools } from './oauth-publishing.tools';
+import { createOAuthPublishingTools, publishingInput, publishPostInput } from './oauth-publishing.tools';
+import { PublishingInputError } from './oauth-publishing-confirmation';
 import { MediaService } from '../database/prisma/media/media.service';
 import { PostsService } from '../database/prisma/posts/posts.service';
 import { ioRedis } from '../redis/redis.service';
@@ -24,6 +26,22 @@ const fixAcceptHeader = (req: Request) => {
     req.rawHeaders.push('Accept', value);
   }
 };
+
+// Mastra attaches the full tool arguments to thrown errors in server logs and
+// MCP replies. Return its typed error result before the SDK wraps the exception.
+function protectPostArguments<Input, Output>(tool: Tool<Input, Output>) {
+  const execute = tool.execute!;
+  tool.execute = async (input, context) => {
+    try {
+      return await execute(input, context);
+    } catch (error) {
+      const message = error instanceof PublishingInputError
+        ? error.message
+        : 'Could not process this batch. Check EverywherePoster before retrying.';
+      return { error: true, message, validationErrors: { errors: [message], fields: {} } } satisfies ValidationError;
+    }
+  };
+}
 
 export const startMcp = async (app: INestApplication) => {
   const mastraService = app.get(MastraService, { strict: false });
@@ -73,6 +91,9 @@ export const startMcp = async (app: INestApplication) => {
       set: async () => { throw new Error('OAuth publishing requires Redis'); },
     } as Pick<typeof ioRedis, 'get' | 'set'>,
   });
+  protectPostArguments(writeTools.prepare_post);
+  protectPostArguments(claudePreparePost);
+  protectPostArguments(writeTools.publish_post);
   const oauthServers = new Map<string, MCPServer>();
   for (const scopes of [['accounts:read'], ['posts:write'], ['accounts:read', 'posts:write']]) {
     for (const claude of [false, true]) {
@@ -176,20 +197,26 @@ export const startMcp = async (app: INestApplication) => {
       res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Expected one JSON-RPC object' } });
       return;
     }
-    // Mastra echoes supplied arguments on schema errors. Intercept file input
-    // errors so temporary signed download URLs cannot appear in its response.
-    if (req.body?.method === 'tools/call' && req.body.params?.name === 'ingest_chatgpt_file' &&
-      !chatgptFileInput.safeParse(req.body.params.arguments).success) {
-      res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
-        result: { isError: true, content: [{ type: 'text', text: 'Invalid ChatGPT file input' }] } });
-      return;
+    // Schema failures echo arguments before the tool's execute handler runs.
+    if (req.body?.method === 'tools/call') {
+      const { name, arguments: args } = req.body.params ?? {};
+      const schema = name === 'prepare_post' ? publishingInput
+        : name === 'publish_post' ? publishPostInput
+        : name === 'ingest_chatgpt_file' ? chatgptFileInput : undefined;
+      if (schema && !schema.safeParse(args).success) {
+        const text = name === 'ingest_chatgpt_file' ? 'Invalid ChatGPT file input' : 'Invalid post batch input';
+        res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
+          result: { isError: true, content: [{ type: 'text', text }] } });
+        return;
+      }
     }
     fixAcceptHeader(req);
     const scopes = parseOAuthScopes(authorization.scope).sort();
-    const oauthServer = oauthServers.get(`${isClaudeOAuthClient(authorization.oauthApp?.clientId)}:${scopes.join(' ')}`);
+    const browserApproval = requiresBrowserPostApproval(authorization.oauthApp?.clientId);
+    const oauthServer = oauthServers.get(`${browserApproval}:${scopes.join(' ')}`);
     if (!oauthServer) { res.status(403).json({ error: 'insufficient_scope' }); return; }
-    const claudeUserId = isClaudeOAuthClient(authorization.oauthApp?.clientId) ? authorization.userId : undefined;
-    if (isClaudeOAuthClient(authorization.oauthApp?.clientId) && !claudeUserId) {
+    const claudeUserId = browserApproval ? authorization.userId : undefined;
+    if (browserApproval && !claudeUserId) {
       res.status(401).json({ error: 'invalid_token' });
       return;
     }
