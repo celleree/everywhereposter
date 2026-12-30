@@ -67,6 +67,30 @@ test('Approved Apps distinguishes same-day Claude grants and revokes only the ch
   expect(removed).toEqual(['grant-South']);
 });
 
+test('Signing in returns to the exact approval link without approving the post', async ({ page, context }) => {
+  const id = '9a0c9811-14a2-4b0e-a61b-017df3cc555d';
+  await context.clearCookies();
+  const requests: string[] = [];
+  await page.route('**/backend-api/oauth/claude-review/' + id, route => {
+    requests.push(route.request().method());
+    return route.fulfill({ json: { preview: { type: 'now', posts: [] }, destinations: [] } });
+  });
+  await page.route('**/backend-api/auth/login', route => route.fulfill({
+    headers: { reload: 'true', auth: 'synthetic-playwright-session' }, json: {},
+  }));
+  await page.goto('/oauth/approve-post#' + id);
+  expect(new URL(page.url()).searchParams.get('returnUrl')).toBe('/oauth/approve-post');
+  await page.getByRole('link', { name: 'Login instead' }).click();
+  await page.locator('input[name=email]').fill('test@example.invalid');
+  await page.locator('input[name=password]').fill('synthetic-fixture-only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Approve this batch' })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('#' + id);
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.every(method => method === 'GET')).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('oauthPostApprovalFragment'))).toBeNull();
+});
+
 test('Claude Code: shows the exact batch, and only approves on click', async ({ page }) => {
   const id = '89b8b702-2770-4e27-a9fb-84982f964c5f';
   let approvals = 0;

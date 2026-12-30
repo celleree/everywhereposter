@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
-it('verifies the real OAuth MCP wire schema, scope isolation, listing and file-error redaction', () => {
-  const output = execFileSync(process.execPath, [
+it('checks OAuth MCP scope isolation and redaction of files and post batches in logs and replies', () => {
+  const child = spawnSync(process.execPath, [
     '-r', 'ts-node/register/transpile-only', '-r', 'tsconfig-paths/register',
     'tests/copy-generation/fixtures/oauth-transport.cjs',
   ], {
@@ -12,5 +12,9 @@ it('verifies the real OAuth MCP wire schema, scope isolation, listing and file-e
       TS_NODE_PROJECT: 'tsconfig.base.json', TS_NODE_COMPILER_OPTIONS: '{"module":"commonjs"}',
     },
   });
+  if (child.error) throw child.error;
+  const output = child.stdout + child.stderr;
+  expect(output).not.toMatch(/unpublished-fixture-caption|private-dependency-detail|confirmationId|argsJson/);
   expect(output).toContain('OAuth MCP wire assertions passed');
+  expect(child.status).toBe(0);
 }, 65000);

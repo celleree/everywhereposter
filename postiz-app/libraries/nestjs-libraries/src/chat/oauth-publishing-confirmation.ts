@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 
+// Only use fixed, customer-facing messages here. Never include post data or dependency errors.
+export class PublishingInputError extends Error {}
+
 const confirmation = z.object({
   id: z.string().uuid(), grantId: z.string(), organizationId: z.string(),
   expiresAt: z.number().int().positive(),
@@ -37,6 +40,6 @@ export function readPublishingConfirmation(
         value.previewHash !== previewHash(preview)) throw new Error();
     return value;
   } catch {
-    throw new Error('Preview expired or changed; prepare and confirm the complete batch again');
+    throw new PublishingInputError('Preview expired or changed; prepare and confirm the complete batch again');
   }
 }

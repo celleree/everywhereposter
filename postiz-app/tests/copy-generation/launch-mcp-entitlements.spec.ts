@@ -19,7 +19,9 @@ jest.mock('@gitroom/nestjs-libraries/database/prisma/posts/posts.service', () =>
 jest.mock('@gitroom/backend/services/auth/permissions/permissions.service', () => ({ PermissionsService: class PermissionsService {} }));
 jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({ ioRedis: {} }));
 jest.mock('@gitroom/nestjs-libraries/chat/oauth-publishing.tools', () => ({
-  createOAuthPublishingTools: () => ({ readTools: { read: {} }, writeTools: { write: {} } }),
+  createOAuthPublishingTools: () => ({
+    readTools: { read: {} }, writeTools: { write: {}, prepare_post: {}, publish_post: {} }, claudePreparePost: {},
+  }),
 }));
 jest.mock('@gitroom/nestjs-libraries/chat/oauth-middleware', () => ({
   createOAuthMiddleware: () => async () => ({ proceed: true, tokenValidation: { subject: 'pos_fixture' } }),
