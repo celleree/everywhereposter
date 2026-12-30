@@ -190,7 +190,7 @@ export function createOAuthPublishingTools(deps: Dependencies) {
       const confirmationId = createPublishingConfirmation(principal, input, binding);
       const result = { confirmationId, preview: input, destinations, expiresInSeconds: 900, requiresConfirmation: true };
       if (!claude) return result;
-      if (!claudeUserId) throw new Error('Claude Code sign-in required');
+      if (!claudeUserId) throw new Error('Signed-in EverywherePoster user required');
       const { id, expiresAt } = readPublishingConfirmation(confirmationId, principal, input);
       const approvalUrl = new URL('/oauth/approve-post', process.env.FRONTEND_URL);
       approvalUrl.hash = id;

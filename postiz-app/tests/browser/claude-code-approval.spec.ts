@@ -9,6 +9,8 @@ test('Consent matches the validated client and requested scopes', async ({ page 
   });
   for (const [client, scope, library, upload] of [
     ['pcc_fixture', 'posts:write', true, false],
+    ['pcl_fixture', 'posts:write', true, false],
+    ['pcg_fixture', 'posts:write', true, false],
     ['chatgpt_fixture', 'posts:write', false, true],
     ['pcc_fixture', 'accounts:read', false, false],
   ] as const) {
@@ -69,14 +71,14 @@ test('Claude Code: shows the exact batch, and only approves on click', async ({ 
   });
 
   await page.goto('/oauth/approve-post#' + id);
-  await expect(page.getByRole('heading', { name: 'Review Claude Code post' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review post' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Test channel (youtube)' })).toBeVisible();
   await expect(page.getByText('First caption')).toBeVisible();
   await expect(page.getByText('Second caption')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open attachment 1' })).toHaveAttribute('href', /uploads\/example.mp4$/);
   expect(approvals).toBe(0);
   await page.getByRole('button', { name: 'Approve this batch' }).click();
-  await expect(page.getByRole('status')).toContainText('Approved. Return to Claude Code');
+  await expect(page.getByRole('status')).toContainText('Approved. Return to the assistant');
   expect(approvals).toBe(1);
 });
 
@@ -114,4 +116,47 @@ test('Claude Code: admin setup creates credentials on demand and keeps the secre
     .getByRole('button', { name: 'Replace credentials' }).click();
   await expect.poll(() => requests).toContain('PUT synthetic-org');
   await expect(page.getByRole('button', { name: 'Client secret' })).toHaveCount(0);
+});
+
+test('Claude connector: admin setup shows the hosted callback and keeps the secret out of the page text', async ({ page, isMobile }) => {
+  await page.route('**/backend-api/user/oauth-app/claude-connector*', async (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({ json: {
+        clientId: 'pcl_fixture', redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+        clientSecret: 'claude-connector-secret',
+      } });
+    }
+    return route.fulfill({ json: { configured: false } });
+  });
+  await openApp(page, '/settings');
+  if (isMobile) await page.locator('.settings-navigation select').selectOption('claude');
+  else await page.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('button', { name: 'Claude', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Claude', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Set up Claude' }).click();
+  await expect(page.getByText('Redirect URI: https://claude.ai/api/mcp/auth_callback')).toBeVisible();
+  await expect(page.getByText('pcl_fixture')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Client secret' })).toBeVisible();
+  await expect(page.getByText('claude-connector-secret', { exact: true })).toHaveCount(0);
+});
+
+test('Grok Bot: admin setup shows both registered redirects and keeps the secret out of the page text', async ({ page, isMobile }) => {
+  await page.route('**/backend-api/user/oauth-app/grok-bot*', async (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({ json: {
+        clientId: 'pcg_fixture',
+        redirectUris: ['https://www.cursor.com/agents/mcp/oauth/callback', 'http://localhost:8787/callback'],
+        clientSecret: 'grok-bot-secret',
+      } });
+    }
+    return route.fulfill({ json: { configured: false } });
+  });
+  await openApp(page, '/settings');
+  if (isMobile) await page.locator('.settings-navigation select').selectOption('grok_bot');
+  else await page.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('button', { name: 'Grok Bot' }).click();
+  await expect(page.getByRole('heading', { name: 'Grok Bot' })).toBeVisible();
+  await page.getByRole('button', { name: 'Set up Grok Bot' }).click();
+  await expect(page.getByText('Redirect URI: https://www.cursor.com/agents/mcp/oauth/callback')).toBeVisible();
+  await expect(page.getByText('Redirect URI: http://localhost:8787/callback')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Client secret' })).toBeVisible();
+  await expect(page.getByText('grok-bot-secret', { exact: true })).toHaveCount(0);
 });

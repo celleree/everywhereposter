@@ -23,9 +23,37 @@ export const getOAuthIssuer = () =>
 export const getMcpResource = () => `${getOAuthIssuer()}/mcp-oauth`;
 export const CLAUDE_CALLBACK_PORT = 48167;
 export const CLAUDE_REDIRECT_URI = `http://localhost:${CLAUDE_CALLBACK_PORT}/callback`;
+export const CLAUDE_CONNECTOR_REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
+export const GROK_WEB_REDIRECT_URI = 'https://www.cursor.com/agents/mcp/oauth/callback';
+export const GROK_DESKTOP_REDIRECT_URI = 'http://localhost:8787/callback';
+export const GROK_REDIRECT_URIS = [GROK_WEB_REDIRECT_URI, GROK_DESKTOP_REDIRECT_URI];
 export const isClaudeOAuthClient = (clientId?: string) => clientId?.startsWith('pcc_') === true;
-const claudeClientId = (orgId: string) =>
-  'pcc_' + createHash('sha256').update(orgId).digest('base64url');
+export const isClaudeConnectorClient = (clientId?: string) => clientId?.startsWith('pcl_') === true;
+export const isGrokOAuthClient = (clientId?: string) => clientId?.startsWith('pcg_') === true;
+export const isWorkspaceBoundOAuthClient = (clientId?: string) =>
+  isClaudeOAuthClient(clientId) || isClaudeConnectorClient(clientId) || isGrokOAuthClient(clientId);
+export const requiresBrowserPostApproval = isWorkspaceBoundOAuthClient;
+const hashedClientId = (prefix: string, orgId: string) =>
+  prefix + createHash('sha256').update(orgId).digest('base64url');
+const claudeClientId = (orgId: string) => hashedClientId('pcc_', orgId);
+const claudeConnectorClientId = (orgId: string) => hashedClientId('pcl_', orgId);
+const grokClientId = (orgId: string) => hashedClientId('pcg_', orgId);
+const workspaceClientId = (clientId: string, orgId: string) =>
+  isClaudeOAuthClient(clientId) ? claudeClientId(orgId)
+    : isClaudeConnectorClient(clientId) ? claudeConnectorClientId(orgId)
+    : isGrokOAuthClient(clientId) ? grokClientId(orgId) : null;
+const allowedRedirect = (app: { clientId: string; redirectUrl: string }, redirectUri: string) => {
+  if (isClaudeOAuthClient(app.clientId)) {
+    return app.redirectUrl === CLAUDE_REDIRECT_URI && redirectUri === CLAUDE_REDIRECT_URI;
+  }
+  if (isClaudeConnectorClient(app.clientId)) {
+    return app.redirectUrl === CLAUDE_CONNECTOR_REDIRECT_URI && redirectUri === CLAUDE_CONNECTOR_REDIRECT_URI;
+  }
+  if (isGrokOAuthClient(app.clientId)) {
+    return app.redirectUrl === GROK_WEB_REDIRECT_URI && GROK_REDIRECT_URIS.includes(redirectUri);
+  }
+  return redirectUri === app.redirectUrl;
+};
 
 const TOKEN_LIFETIME_SECONDS = 3600;
 const REFRESH_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
@@ -73,27 +101,66 @@ export class OAuthService {
       ? { clientId: app.clientId, callbackPort: CLAUDE_CALLBACK_PORT } : null;
   }
 
+  async getClaudeConnectorApp(orgId: string) {
+    const app = await this._oauthRepository.getAppByClientId(claudeConnectorClientId(orgId));
+    return app?.organizationId === orgId
+      ? { clientId: app.clientId, redirectUri: CLAUDE_CONNECTOR_REDIRECT_URI } : null;
+  }
+
+  async getGrokApp(orgId: string) {
+    const app = await this._oauthRepository.getAppByClientId(grokClientId(orgId));
+    return app?.organizationId === orgId
+      ? { clientId: app.clientId, redirectUris: GROK_REDIRECT_URIS } : null;
+  }
+
   async createClaudeCredential(orgId: string, replace: boolean) {
-    const clientId = claudeClientId(orgId);
+    const created = await this.createWorkspaceCredential(orgId, replace, {
+      clientId: claudeClientId(orgId), name: 'Claude Code', redirectUrl: CLAUDE_REDIRECT_URI,
+      missing: 'Claude Code is not configured', exists: 'Claude Code is already configured',
+    });
+    return { ...created, callbackPort: CLAUDE_CALLBACK_PORT };
+  }
+
+  async createClaudeConnectorCredential(orgId: string, replace: boolean) {
+    const created = await this.createWorkspaceCredential(orgId, replace, {
+      clientId: claudeConnectorClientId(orgId), name: 'Claude', redirectUrl: CLAUDE_CONNECTOR_REDIRECT_URI,
+      missing: 'Claude is not configured', exists: 'Claude is already configured',
+    });
+    return { ...created, redirectUri: CLAUDE_CONNECTOR_REDIRECT_URI };
+  }
+
+  async createGrokCredential(orgId: string, replace: boolean) {
+    const created = await this.createWorkspaceCredential(orgId, replace, {
+      clientId: grokClientId(orgId), name: 'Grok Bot', redirectUrl: GROK_WEB_REDIRECT_URI,
+      missing: 'Grok Bot is not configured', exists: 'Grok Bot is already configured',
+    });
+    return { ...created, redirectUris: GROK_REDIRECT_URIS };
+  }
+
+  private async createWorkspaceCredential(
+    orgId: string,
+    replace: boolean,
+    app: { clientId: string; name: string; redirectUrl: string; missing: string; exists: string }
+  ) {
     const clientSecret = 'pcs_' + randomBytes(48).toString('base64url');
     const encrypted = AuthService.fixedEncryption(clientSecret);
     if (replace) {
-      if (!await this._oauthRepository.replaceClaudeCredential(orgId, clientId, encrypted)) {
-        throw new HttpException('Claude Code is not configured', HttpStatus.NOT_FOUND);
+      if (!await this._oauthRepository.replaceClaudeCredential(orgId, app.clientId, encrypted)) {
+        throw new HttpException(app.missing, HttpStatus.NOT_FOUND);
       }
     } else {
       try {
         await this._oauthRepository.createApp(orgId, {
-          name: 'Claude Code', redirectUrl: CLAUDE_REDIRECT_URI, clientId, clientSecret: encrypted,
+          name: app.name, redirectUrl: app.redirectUrl, clientId: app.clientId, clientSecret: encrypted,
         });
       } catch (error) {
         if ((error as { code?: string }).code === 'P2002') {
-          throw new HttpException('Claude Code is already configured', HttpStatus.CONFLICT);
+          throw new HttpException(app.exists, HttpStatus.CONFLICT);
         }
         throw error;
       }
     }
-    return { clientId, clientSecret, callbackPort: CLAUDE_CALLBACK_PORT };
+    return { clientId: app.clientId, clientSecret };
   }
 
   async updateApp(orgId: string, dto: UpdateOAuthAppDto) {
@@ -133,9 +200,8 @@ export class OAuthService {
       throw new HttpException('Invalid client_id', HttpStatus.BAD_REQUEST);
     }
     if (
-      (isClaudeOAuthClient(app.clientId) && app.redirectUrl !== CLAUDE_REDIRECT_URI) ||
+      !allowedRedirect(app, request.redirect_uri) ||
       request.response_type !== 'code' ||
-      request.redirect_uri !== app.redirectUrl ||
       !parseOAuthScopes(request.scope).length ||
       request.resource !== getMcpResource() ||
       request.code_challenge_method !== 'S256' ||
@@ -155,8 +221,9 @@ export class OAuthService {
     organizationId: string,
     request: AuthorizeOAuthQueryDto
   ) {
-    if (isClaudeOAuthClient(request.client_id) && claudeClientId(organizationId) !== request.client_id) {
-      throw new HttpException('Switch to the workspace that created this Claude Code connection', HttpStatus.FORBIDDEN);
+    const boundClientId = workspaceClientId(request.client_id, organizationId);
+    if (boundClientId && boundClientId !== request.client_id) {
+      throw new HttpException('Switch to the workspace that created this connection', HttpStatus.FORBIDDEN);
     }
     const code = randomBytes(32).toString('base64url');
     const encryptedCode = AuthService.fixedEncryption(code);
@@ -299,7 +366,7 @@ export class OAuthService {
   async getApprovedApps(userId: string) {
     const grants = await this._oauthRepository.getApprovedApps(userId);
     return grants.map(({ organization, oauthApp: { clientId, ...oauthApp }, ...grant }) => {
-      if (!isClaudeOAuthClient(clientId)) return { ...grant, oauthApp };
+      if (!isWorkspaceBoundOAuthClient(clientId)) return { ...grant, oauthApp };
       const workspace = organization.users.length
         ? { name: organization.name, id: organization.id }
         : null;

@@ -73,6 +73,27 @@ describe('restricted OAuth publishing', () => {
     expect(deps.posts.createPost).toHaveBeenCalledTimes(1);
   });
 
+  it('requires the same browser approval gate for Claude connector and Grok Bot grants', async () => {
+    process.env.FRONTEND_URL = 'https://app.test';
+    const registry = createOAuthPublishingTools(deps);
+    for (const grantId of ['claude-connector-grant', 'grok-grant']) {
+      deps.posts.createPost.mockClear();
+      const callHosted = (tool: any, args: any) => runWithContext({
+        requestId: 'pos_hosted', auth: { id: 'org' },
+        oauth: { id: grantId, scopes: ['posts:write'], claudeUserId: 'user' },
+      }, () => tool.execute(tool.inputSchema.parse(args)));
+      const preview = input();
+      const prepared: any = await callHosted(registry.claudePreparePost, preview);
+      const args = { confirmationId: prepared.confirmationId, confirmed: true, preview };
+      await expect(callHosted(tools.publish_post, args)).rejects.toThrow('approve this exact batch');
+      expect(deps.posts.createPost).not.toHaveBeenCalled();
+      const id = new URL(prepared.approvalUrl).hash.slice(1);
+      expect(await approveClaudeReview(deps.redis, id, 'user', 'org')).toBe(true);
+      await expect(callHosted(tools.publish_post, args)).resolves.toMatchObject({ status: 'queued' });
+      expect(deps.posts.createPost).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('lists only projected workspace media for Claude Code without storage URLs', async () => {
     deps.media.getMedia = jest.fn().mockResolvedValue({ pages: 2, results: [{
       id: 'media', name: 'stored', originalName: 'my clip.mp4', type: 'video', path: 'https://hidden.test',

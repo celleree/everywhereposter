@@ -51,6 +51,9 @@ const database = process.env.OAUTH_TEST_DATABASE_URL;
   it('rotates Claude credentials and revokes only Claude grants while preserving ChatGPT', async () => {
     const chatgpt = await issue();
     const claude = await services[0].createClaudeCredential(id, false);
+    await services[0].createClaudeConnectorCredential(id, false);
+    await services[0].createGrokCredential(id, false);
+    expect(await services[0].getApp(id)).toMatchObject({ clientId: app.clientId });
     const claudeApp = await repositories[0].getAppByClientId(claude.clientId);
     const opts = { ...request(), client_id: claude.clientId, redirect_uri: CLAUDE_REDIRECT_URI };
     const authorizeClaude = async (secret: string) => services[0].exchangeCodeForToken({

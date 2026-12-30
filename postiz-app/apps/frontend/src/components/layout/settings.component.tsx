@@ -22,7 +22,7 @@ import { useUser } from '@gitroom/frontend/components/layout/user.context';
 import { LogoutComponent } from '@gitroom/frontend/components/layout/logout.component';
 import { useSearchParams } from 'next/navigation';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
-import { ClaudeCodeConnection, PublicComponent } from '@gitroom/frontend/components/public-api/public.component';
+import { ClaudeCodeConnection, ClaudeConnectorConnection, GrokBotConnection, PublicComponent } from '@gitroom/frontend/components/public-api/public.component';
 import Link from 'next/link';
 import { Webhooks } from '@gitroom/frontend/components/webhooks/webhooks';
 import { Sets } from '@gitroom/frontend/components/sets/sets';
@@ -105,6 +105,8 @@ export const SettingsPopup: FC<{
     }
     if (isGeneral && user?.orgId && ['ADMIN', 'SUPERADMIN'].includes(user.role)) {
       arr.push({ tab: 'claude_code', label: 'Claude Code' });
+      arr.push({ tab: 'claude', label: 'Claude' });
+      arr.push({ tab: 'grok_bot', label: 'Grok Bot' });
     }
     arr.push({ tab: 'approved_apps', label: t('approved_apps', 'Approved Apps') });
 
@@ -215,6 +217,16 @@ export const SettingsPopup: FC<{
               {tab === 'claude_code' && isGeneral && user?.orgId &&
                 ['ADMIN', 'SUPERADMIN'].includes(user.role) && (
                   <ClaudeCodeConnection key={user.orgId} backendUrl={backendUrl} frontEndUrl={frontEndUrl} />
+                )}
+
+              {tab === 'claude' && isGeneral && user?.orgId &&
+                ['ADMIN', 'SUPERADMIN'].includes(user.role) && (
+                  <ClaudeConnectorConnection key={user.orgId} backendUrl={backendUrl} frontEndUrl={frontEndUrl} />
+                )}
+
+              {tab === 'grok_bot' && isGeneral && user?.orgId &&
+                ['ADMIN', 'SUPERADMIN'].includes(user.role) && (
+                  <GrokBotConnection key={user.orgId} backendUrl={backendUrl} frontEndUrl={frontEndUrl} />
                 )}
 
               {tab === 'approved_apps' && (

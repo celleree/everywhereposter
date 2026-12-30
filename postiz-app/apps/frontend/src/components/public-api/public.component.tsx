@@ -266,6 +266,129 @@ export const ClaudeCodeConnection = ({ backendUrl, frontEndUrl }: { backendUrl: 
   );
 };
 
+const CLAUDE_CONNECTOR_SETUP_PATH = '/user/oauth-app/claude-connector';
+const GROK_SETUP_PATH = '/user/oauth-app/grok-bot';
+
+const HostedConnectorConnection = ({
+  backendUrl, frontEndUrl, title, setupPath, setupLabel, intro, steps,
+}: {
+  backendUrl: string; frontEndUrl: string; title: string; setupPath: string; setupLabel: string;
+  intro: string; steps: (values: { mcpUrl: string; clientId: string; redirectUris: string[] }) => string[];
+}) => {
+  const fetch = useFetch();
+  const user = useUser();
+  const toaster = useToaster();
+  const decision = useDecisionModal();
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const setupUrl = user?.orgId ? setupPath + '?workspaceId=' + encodeURIComponent(user.orgId) : null;
+  const { data, error, mutate } = useSWR(
+    setupUrl,
+    async (url: string) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Could not load setup');
+      return response.json() as Promise<{ clientId?: string; redirectUri?: string; redirectUris?: string[] }>;
+    }
+  );
+  const issue = async () => {
+    if (!setupUrl) return;
+    if (data?.clientId && !await decision.open({
+      title: `Replace ${title} credentials?`,
+      description: `Existing ${title} connections for this workspace will need to reconnect. ChatGPT and Claude Code are not affected.`,
+      approveLabel: 'Replace credentials',
+      cancelLabel: 'Cancel',
+    })) return;
+    setBusy(true);
+    setSecret('');
+    try {
+      const response = await fetch(setupUrl, { method: data?.clientId ? 'PUT' : 'POST' });
+      if (!response.ok) {
+        if (response.status === 409) await mutate();
+        throw new Error('Could not set up connector');
+      }
+      const issued = await response.json();
+      await mutate({ clientId: issued.clientId, redirectUri: issued.redirectUri, redirectUris: issued.redirectUris }, false);
+      setSecret(issued.clientSecret);
+    } catch {
+      toaster.show(`${title} setup failed. Refresh before retrying.`, 'warning');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mcpUrl = data?.clientId ? new URL(backendUrl.replace(/\/$/, '') + '/mcp-oauth', frontEndUrl || (typeof window === 'undefined' ? undefined : window.location.origin)).href : '';
+  const redirectUris = data?.redirectUris || (data?.redirectUri ? [data.redirectUri] : []);
+  return (
+    <section className="bg-newBgColorInnerInner rounded-[12px] border border-newBorder p-[20px] flex flex-col gap-[12px]">
+      <h2 className="text-[15px] font-[600]">{title}</h2>
+      <p>{intro}</p>
+      {error ? <p role="alert">Could not load setup. Check that you are a workspace admin.</p> : (
+        <div>
+          <button type="button" className="rounded-[8px] bg-btnSimple px-[14px] min-h-[36px]" disabled={!data || busy} onClick={issue}>
+            {busy ? 'Working…' : data?.clientId ? 'Replace credentials' : setupLabel}
+          </button>
+        </div>
+      )}
+      {data?.clientId && (
+        <>
+          <ol className="list-decimal ps-[20px]">
+            {steps({ mcpUrl, clientId: data.clientId, redirectUris }).map((step) => <li key={step}>{step}</li>)}
+          </ol>
+          <div className="flex flex-col gap-[8px]">
+            <p className="break-all"><strong>MCP URL:</strong> {mcpUrl}</p>
+            <div><CopyButton text={mcpUrl} label="MCP URL" /></div>
+            <p className="break-all"><strong>Client ID:</strong> {data.clientId}</p>
+            <div><CopyButton text={data.clientId} label="Client ID" /></div>
+            {redirectUris.map((uri) => (
+              <p key={uri} className="break-all"><strong>Redirect URI:</strong> {uri}</p>
+            ))}
+          </div>
+        </>
+      )}
+      {secret && (
+        <div className="flex flex-col gap-[8px]">
+          <p role="status">Your new client secret is ready. Copy it now; it won't be shown again after you leave.</p>
+          <div className="flex gap-[8px] flex-wrap">
+            <CopyButton text={secret} label="Client secret" />
+            <button type="button" onClick={() => setSecret('')}>Clear secret</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+export const ClaudeConnectorConnection = (props: { backendUrl: string; frontEndUrl: string }) => (
+  <HostedConnectorConnection
+    {...props}
+    title="Claude"
+    setupPath={CLAUDE_CONNECTOR_SETUP_PATH}
+    setupLabel="Set up Claude"
+    intro="Connect this workspace to Claude on the web, Desktop, mobile, or Cowork as a custom connector. Claude Code uses a separate credential."
+    steps={({ redirectUris }) => [
+      'In Claude, add a custom connector with the MCP URL below. Choose your own OAuth client and paste the Client ID and Client Secret.',
+      `Register this exact redirect URI if Claude asks: ${redirectUris[0]}.`,
+      'Sign in to this workspace, approve the displayed scopes, then ask Claude to preview a post. Open the approval link and approve the batch in EverywherePoster before asking Claude to publish.',
+    ]}
+  />
+);
+
+export const GrokBotConnection = (props: { backendUrl: string; frontEndUrl: string }) => (
+  <HostedConnectorConnection
+    {...props}
+    title="Grok Bot"
+    setupPath={GROK_SETUP_PATH}
+    setupLabel="Set up Grok Bot"
+    intro="Connect this workspace to Grok Bot as a custom remote MCP plugin. Use the Client ID and Client Secret; do not paste an EverywherePoster API key."
+    steps={({ redirectUris }) => [
+      'In Grok Bot, open Connect apps, choose Add a custom connector, pick Remote HTTPS, and enter the MCP URL below.',
+      'Enter the Client ID. The Client Secret field appears after the Client ID is filled in. Paste the secret there.',
+      `The registered redirect URIs are ${redirectUris.join(' and ')}.`,
+      'Authorize this workspace, then ask Grok Bot to preview a post. Open the approval link and approve the batch in EverywherePoster before asking it to publish.',
+    ]}
+  />
+);
+
 const McpSection = ({
   user,
   mcpBase,

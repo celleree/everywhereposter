@@ -1,7 +1,7 @@
 // Password hashing is outside this OAuth credential boundary. Keep AES/PKCE real.
 jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 import { createHash } from 'crypto';
-import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI, CLAUDE_CONNECTOR_REDIRECT_URI, GROK_WEB_REDIRECT_URI, GROK_DESKTOP_REDIRECT_URI } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { createOAuthMiddleware } from '@gitroom/nestjs-libraries/chat/oauth-middleware';
 import { runWithContext } from '@gitroom/nestjs-libraries/chat/async.storage';
@@ -73,6 +73,33 @@ describe.each(['false', 'true'])('Claude credentials with BILLING_ENABLED=%s', b
   });
 });
 
+describe.each(['false', 'true'])('Hosted connector credentials with BILLING_ENABLED=%s', billing => {
+  const original = process.env.BILLING_ENABLED;
+  beforeEach(() => { process.env.BILLING_ENABLED = billing; });
+  afterEach(() => {
+    if (original === undefined) delete process.env.BILLING_ENABLED;
+    else process.env.BILLING_ENABLED = original;
+  });
+
+  it.each(['USER', 'missing', 'disabled'])('denies %s before accessing Claude or Grok Bot credentials', async role => {
+    const service = {
+      getClaudeConnectorApp: jest.fn(), createClaudeConnectorCredential: jest.fn(),
+      getGrokApp: jest.fn(), createGrokCredential: jest.fn(),
+    };
+    const controller = new OAuthAppController(service as any);
+    const users = role === 'missing' ? [] : [{ role: role === 'disabled' ? 'ADMIN' : role, disabled: role === 'disabled' }];
+    const org = { id: 'workspace', users } as any;
+    for (const action of ['getClaudeConnectorApp', 'createClaudeConnectorApp', 'replaceClaudeConnectorApp',
+      'getGrokApp', 'createGrokApp', 'replaceGrokApp'] as const) {
+      await expect(controller[action](org, org.id)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(service.getClaudeConnectorApp).not.toHaveBeenCalled();
+    expect(service.createClaudeConnectorCredential).not.toHaveBeenCalled();
+    expect(service.getGrokApp).not.toHaveBeenCalled();
+    expect(service.createGrokCredential).not.toHaveBeenCalled();
+  });
+});
+
 describe('OAuth accounts:read boundary', () => {
   let repository: any;
   let service: OAuthService;
@@ -104,6 +131,51 @@ describe('OAuth accounts:read boundary', () => {
     await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI })).resolves.toBeDefined();
     await expect(service.validateAuthorizationRequest({ ...request(), client_id: created.clientId, redirect_uri: CLAUDE_REDIRECT_URI + '?other=1' })).rejects.toThrow();
     await expect(service.createAuthorizationCode('app', 'user', 'another-org', { ...request(), client_id: created.clientId })).rejects.toThrow('Switch to the workspace');
+    expect(repository.createAuthorization).not.toHaveBeenCalled();
+  });
+  it('creates dedicated Claude and Grok Bot clients with exact registered redirects', async () => {
+    repository.createApp = jest.fn(async (organizationId, options) => ({ ...options, organizationId }));
+    const claude = await service.createClaudeConnectorCredential('org', false);
+    const grok = await service.createGrokCredential('org', false);
+    expect(claude.clientId).toMatch(/^pcl_/);
+    expect(grok.clientId).toMatch(/^pcg_/);
+    expect(claude.clientId).not.toBe(grok.clientId);
+    expect(repository.createApp.mock.calls.map((call) => call[1].redirectUrl)).toEqual([
+      CLAUDE_CONNECTOR_REDIRECT_URI, GROK_WEB_REDIRECT_URI,
+    ]);
+    repository.getAppByClientId.mockResolvedValue({
+      ...repository.createApp.mock.calls[0][1], organizationId: 'org',
+    });
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: claude.clientId, redirect_uri: CLAUDE_CONNECTOR_REDIRECT_URI,
+    })).resolves.toBeDefined();
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: claude.clientId, redirect_uri: CLAUDE_REDIRECT_URI,
+    })).rejects.toThrow();
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: claude.clientId, redirect_uri: CLAUDE_CONNECTOR_REDIRECT_URI + '?other=1',
+    })).rejects.toThrow();
+    repository.getAppByClientId.mockResolvedValue({
+      ...repository.createApp.mock.calls[1][1], organizationId: 'org',
+    });
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: grok.clientId, redirect_uri: GROK_WEB_REDIRECT_URI,
+    })).resolves.toBeDefined();
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: grok.clientId, redirect_uri: GROK_DESKTOP_REDIRECT_URI,
+    })).resolves.toBeDefined();
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: grok.clientId, redirect_uri: 'https://attacker.test/callback',
+    })).rejects.toThrow();
+    await expect(service.validateAuthorizationRequest({
+      ...request(), client_id: grok.clientId, redirect_uri: 'cursor://anysphere.cursor-mcp/oauth/callback',
+    })).rejects.toThrow();
+    await expect(service.createAuthorizationCode('app', 'user', 'another-org', {
+      ...request(), client_id: claude.clientId,
+    })).rejects.toThrow('Switch to the workspace');
+    await expect(service.createAuthorizationCode('app', 'user', 'another-org', {
+      ...request(), client_id: grok.clientId,
+    })).rejects.toThrow('Switch to the workspace');
     expect(repository.createAuthorization).not.toHaveBeenCalled();
   });
   it('marks token responses as non-cacheable', () => {
@@ -213,6 +285,28 @@ describe('OAuth accounts:read boundary', () => {
     expect(oauth.getOrgByOAuthToken).toHaveBeenCalledWith('pos_token', getMcpResource());
     expect(factory.mock.results[1].value.startHTTP).toHaveBeenCalledTimes(1);
     expect(factory.mock.results[0].value.startHTTP).not.toHaveBeenCalled();
+  });
+  it.each(['pcl_connector', 'pcg_grok'])('requires browser approval tools for hosted client %s', async (clientId) => {
+    const handlers = new Map<string, Function>();
+    const oauth = { getOrgByOAuthToken: jest.fn().mockResolvedValue({
+      id: 'grant', userId: 'user', scope: 'posts:write', organization: { id: 'org' }, oauthApp: { clientId },
+    }) };
+    await startMcp({
+      get: (provider: any) => provider.name === 'MastraService'
+        ? { mastra: async () => ({ getAgent: () => ({ listTools: async () => ({ publish: {} }) }) }) }
+        : provider.name === 'OAuthService' ? oauth : { getOrgByApiKey: jest.fn() },
+      use: (path: string, handler: Function) => handlers.set(path, handler),
+    } as any);
+    const factory = MCPServer as jest.Mock;
+    expect(factory.mock.calls[4][0].tools.list_recent_media).toBeDefined();
+    expect(factory.mock.calls[4][0].tools.ingest_chatgpt_file).toBeUndefined();
+    expect(factory.mock.calls[3][0].tools.ingest_chatgpt_file).toBeDefined();
+    const req = { path: '/', headers: { authorization: 'Bearer pos_token' }, rawHeaders: [], method: 'POST',
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize' } };
+    await handlers.get('/mcp-oauth')!(req, { status: jest.fn().mockReturnThis(), send: jest.fn(), setHeader: jest.fn() }, jest.fn());
+    expect(oauth.getOrgByOAuthToken).toHaveBeenCalledWith('pos_token', getMcpResource());
+    expect(factory.mock.results[4].value.startHTTP).toHaveBeenCalledTimes(1);
+    expect(factory.mock.results[3].value.startHTTP).not.toHaveBeenCalled();
   });
   it('returns only the OAuth principal organization accounts with a secret-free status projection', async () => {
     const getIntegrationsList = jest.fn(async (organizationId: string) =>

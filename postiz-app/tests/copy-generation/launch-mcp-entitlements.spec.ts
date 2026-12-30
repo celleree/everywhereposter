@@ -9,7 +9,7 @@ jest.mock('@gitroom/nestjs-libraries/chat/mastra.service', () => ({ MastraServic
 jest.mock('@gitroom/nestjs-libraries/database/prisma/organizations/organization.service', () => ({ OrganizationService: class OrganizationService {} }));
 jest.mock('@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service', () => ({
   OAuthService: class OAuthService {}, OAUTH_SCOPES: ['accounts:read', 'posts:write'],
-  isClaudeOAuthClient: (clientId?: string) => clientId?.startsWith('pcc_') === true,
+  requiresBrowserPostApproval: (clientId?: string) => /^(pcc_|pcl_|pcg_)/.test(clientId || ''),
   parseOAuthScopes: (scope: string) => scope.split(' '),
   getMcpResource: () => 'https://server.test/api/mcp-oauth', getOAuthIssuer: () => 'https://server.test/api',
 }));

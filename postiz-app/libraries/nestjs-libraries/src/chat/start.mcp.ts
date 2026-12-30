@@ -4,7 +4,7 @@ import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { MCPServer } from '@mastra/mcp';
 import { randomUUID } from 'crypto';
 import { OrganizationService } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.service';
-import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService, isClaudeOAuthClient } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
+import { OAUTH_SCOPES, parseOAuthScopes, getMcpResource, getOAuthIssuer, OAuthService, requiresBrowserPostApproval } from '@gitroom/nestjs-libraries/database/prisma/oauth/oauth.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { runWithContext } from './async.storage';
 import { createOAuthMiddleware } from './oauth-middleware';
@@ -186,10 +186,11 @@ export const startMcp = async (app: INestApplication) => {
     }
     fixAcceptHeader(req);
     const scopes = parseOAuthScopes(authorization.scope).sort();
-    const oauthServer = oauthServers.get(`${isClaudeOAuthClient(authorization.oauthApp?.clientId)}:${scopes.join(' ')}`);
+    const browserApproval = requiresBrowserPostApproval(authorization.oauthApp?.clientId);
+    const oauthServer = oauthServers.get(`${browserApproval}:${scopes.join(' ')}`);
     if (!oauthServer) { res.status(403).json({ error: 'insufficient_scope' }); return; }
-    const claudeUserId = isClaudeOAuthClient(authorization.oauthApp?.clientId) ? authorization.userId : undefined;
-    if (isClaudeOAuthClient(authorization.oauthApp?.clientId) && !claudeUserId) {
+    const claudeUserId = browserApproval ? authorization.userId : undefined;
+    if (browserApproval && !claudeUserId) {
       res.status(401).json({ error: 'invalid_token' });
       return;
     }
