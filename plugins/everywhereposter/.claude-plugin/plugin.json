@@ -1,0 +1,10 @@
+{
+  "name": "everywhereposter",
+  "displayName": "EverywherePoster",
+  "version": "0.1.0",
+  "description": "Turn source material into social posts. With EverywherePoster connected in Claude Code, choose accounts and media, preview a batch, and schedule or publish after browser approval.",
+  "author": { "name": "EverywherePoster" },
+  "homepage": "https://app.everywhereposter.com",
+  "license": "AGPL-3.0-only",
+  "keywords": ["social-media", "repurposing", "scheduling", "publishing"]
+}
