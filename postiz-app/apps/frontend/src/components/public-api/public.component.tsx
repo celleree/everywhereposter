@@ -294,7 +294,7 @@ const HostedConnectorConnection = ({
     if (!setupUrl) return;
     if (data?.clientId && !await decision.open({
       title: `Replace ${title} credentials?`,
-      description: `Existing ${title} connections for this workspace will need to reconnect. ChatGPT and Claude Code are not affected.`,
+      description: `Existing ${title} connections for this workspace will need to reconnect. ChatGPT, Claude Code, and ${title === 'Claude' ? 'Grok Bot' : 'Claude'} are not affected.`,
       approveLabel: 'Replace credentials',
       cancelLabel: 'Cancel',
     })) return;

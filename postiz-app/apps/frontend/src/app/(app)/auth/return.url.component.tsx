@@ -37,6 +37,8 @@ const ReturnUrlComponent: FC = () => {
         // never sees it, so preserve it only in the tab that opened the link.
         if (safeReturnUrl === approvalPath && approvalFragment.test(window.location.hash)) {
           sessionStorage.setItem(approvalKey, window.location.hash);
+          // A leftover return link must not survive this approval-link restore.
+          localStorage.removeItem('returnUrl');
           return;
         }
         sessionStorage.removeItem(approvalKey);
@@ -51,9 +53,9 @@ export const useReturnUrl = () => {
     getAndClear: useCallback(() => {
       const fragment = sessionStorage.getItem(approvalKey);
       sessionStorage.removeItem(approvalKey);
-      if (fragment && approvalFragment.test(fragment)) return approvalPath + fragment;
       const data = localStorage.getItem('returnUrl');
       localStorage.removeItem('returnUrl');
+      if (fragment && approvalFragment.test(fragment)) return approvalPath + fragment;
       return data;
     }, []),
   };

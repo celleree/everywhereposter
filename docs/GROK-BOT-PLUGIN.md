@@ -16,9 +16,9 @@ Grok Bot supports Streamable HTTP, with legacy HTTP+SSE as a fallback. Authentic
 Grok Bot’s MCP page does not publish a separate callback list. The Cursor-built Grok Build MCP page documents the static redirects used by that OAuth client:
 
 - Web and cloud agents: `https://www.cursor.com/agents/mcp/oauth/callback`
-- Desktop app: `http://localhost:8787/callback`
+- Desktop Grok Build callback: `http://localhost:8787/callback`
 
-EverywherePoster registers those two exact URIs on the Grok Bot workspace client. It does not register the `cursor://` custom-scheme callback that some Dynamic Client Registration clients have sent.
+`http://localhost:8787/callback` is the desktop Grok Build callback sourced from [Grok Build MCP: static OAuth and redirect URLs](https://docs.grok.com/build/agents-window/mcp). EverywherePoster registers those two exact URIs on the Grok Bot workspace client. Both URIs are **pending a real nonproduction Grok Bot connection test** and are not confirmed by a live host callback. It does not register the `cursor://` custom-scheme callback that some Dynamic Client Registration clients have sent.
 
 The server keeps the existing confidential-client design: a workspace admin issues a client ID and secret, the token endpoint authenticates with `client_secret_post`, and redirects must match a registered value. Dynamic Client Registration is not enabled, because Grok Bot can use a pre-registered confidential client and this authorization server currently requires a client secret.
 
@@ -33,7 +33,7 @@ The server keeps the existing confidential-client design: a workspace admin issu
 | Scopes | `accounts:read posts:write` |
 | Client type / token authentication | Workspace confidential client / `client_secret_post` |
 | Flow | Authorization code, S256 PKCE, refresh tokens |
-| Redirect URIs | `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback` |
+| Redirect URIs | `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback` (pending a real nonproduction connection test) |
 | Transport | Streamable HTTP |
 
 The MCP URL and both discovery documents must be reachable over public HTTPS. Grok Bot and cloud agents connect from published Cursor egress IPs, not from the user’s laptop.
@@ -83,6 +83,17 @@ Grok Build’s plugin reference also describes repository manifests for editor p
 - Before rollout, independently review the exact draft HEAD, then run browser consent, preview and approval in a nonproduction workspace with Redis and Postgres. A dry run does not require an actual social post. Report real Grok Bot connection and provider acceptance as unverified unless a human completes those tests. No production rollout, plan changes, catalog submission, or live test posts are part of this draft work.
 - After an approved deployment, a human must add the custom connector in Grok Bot with the workspace Client ID and Secret, complete consent, list accounts, prepare a preview, approve it in EverywherePoster, and only then consider a separately authorized publishing test.
 - Catalog submission remains a manual owner step after the deployed connection works.
+
+### Nonproduction Grok Bot connection checklist
+
+The registered Grok Bot redirect URIs are not confirmed until this manual test succeeds in a nonproduction workspace:
+
+1. Create the Grok Bot workspace client under **Settings → Grok Bot**.
+2. Add the custom connector in Grok Bot with that Client ID and Client Secret.
+3. Start Authorize and record the exact `redirect_uri` Grok Bot sends.
+4. Confirm it is exactly `https://www.cursor.com/agents/mcp/oauth/callback` or the desktop Grok Build callback `http://localhost:8787/callback`. If Grok Bot sends another URI, stop and register that exact value before asking customers to connect.
+5. Complete consent, list accounts, prepare a preview, and approve it in EverywherePoster.
+6. Do not publish a live social post unless that publishing test is separately authorized.
 
 ## Open decisions
 

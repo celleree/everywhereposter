@@ -23,8 +23,15 @@ export const getOAuthIssuer = () =>
 export const getMcpResource = () => `${getOAuthIssuer()}/mcp-oauth`;
 export const CLAUDE_CALLBACK_PORT = 48167;
 export const CLAUDE_REDIRECT_URI = `http://localhost:${CLAUDE_CALLBACK_PORT}/callback`;
+// Anthropic docs list this hosted Claude callback. Keep it registered, but treat
+// it as pending a real nonproduction Claude connection test.
 export const CLAUDE_CONNECTOR_REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
+// Grok Build docs list this web/cloud callback. Pending a real nonproduction
+// Grok Bot connection test.
 export const GROK_WEB_REDIRECT_URI = 'https://www.cursor.com/agents/mcp/oauth/callback';
+// Desktop Grok Build callback from Grok Build MCP docs
+// (https://docs.grok.com/build/agents-window/mcp). Pending a real nonproduction
+// Grok Bot connection test.
 export const GROK_DESKTOP_REDIRECT_URI = 'http://localhost:8787/callback';
 export const GROK_REDIRECT_URIS = [GROK_WEB_REDIRECT_URI, GROK_DESKTOP_REDIRECT_URI];
 export const isClaudeOAuthClient = (clientId?: string) => clientId?.startsWith('pcc_') === true;
@@ -50,6 +57,8 @@ const allowedRedirect = (app: { clientId: string; redirectUrl: string }, redirec
     return app.redirectUrl === CLAUDE_CONNECTOR_REDIRECT_URI && redirectUri === CLAUDE_CONNECTOR_REDIRECT_URI;
   }
   if (isGrokOAuthClient(app.clientId)) {
+    // Stored redirect is the web callback. Desktop Grok Build may send
+    // http://localhost:8787/callback from the Grok Build MCP docs.
     return app.redirectUrl === GROK_WEB_REDIRECT_URI && GROK_REDIRECT_URIS.includes(redirectUri);
   }
   return redirectUri === app.redirectUrl;
@@ -225,6 +234,10 @@ export class OAuthService {
     const boundClientId = workspaceClientId(request.client_id, organizationId);
     if (boundClientId && boundClientId !== request.client_id) {
       throw new HttpException('Switch to the workspace that created this connection', HttpStatus.FORBIDDEN);
+    }
+    const app = await this._oauthRepository.getAppByClientId(request.client_id);
+    if (!app || app.id !== oauthAppId || !allowedRedirect(app, request.redirect_uri)) {
+      throw new HttpException({ error: 'invalid_request' }, HttpStatus.BAD_REQUEST);
     }
     const code = randomBytes(32).toString('base64url');
     const encryptedCode = AuthService.fixedEncryption(code);
