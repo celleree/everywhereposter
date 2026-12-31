@@ -170,6 +170,30 @@ describe('OAuth accounts:read boundary', () => {
     await expect(service.validateAuthorizationRequest({
       ...request(), client_id: grok.clientId, redirect_uri: 'cursor://anysphere.cursor-mcp/oauth/callback',
     })).rejects.toThrow();
+    const hostedRejects: [string, string, string][] = [
+      [claude.clientId, repository.createApp.mock.calls[0][1].redirectUrl, 'https://claude.ai:444/api/mcp/auth_callback'],
+      [claude.clientId, repository.createApp.mock.calls[0][1].redirectUrl, 'https://127.0.0.1/api/mcp/auth_callback'],
+      [claude.clientId, repository.createApp.mock.calls[0][1].redirectUrl, CLAUDE_CONNECTOR_REDIRECT_URI + '/'],
+      [claude.clientId, repository.createApp.mock.calls[0][1].redirectUrl, CLAUDE_CONNECTOR_REDIRECT_URI + '?other=1'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, 'http://localhost:8788/callback'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, 'http://127.0.0.1:8787/callback'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, GROK_DESKTOP_REDIRECT_URI + '/'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, GROK_WEB_REDIRECT_URI + '/'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, GROK_DESKTOP_REDIRECT_URI + '?other=1'],
+      [grok.clientId, repository.createApp.mock.calls[1][1].redirectUrl, GROK_WEB_REDIRECT_URI + '?other=1'],
+    ];
+    for (const [clientId, redirectUrl, redirect_uri] of hostedRejects) {
+      repository.getAppByClientId.mockResolvedValue({
+        id: 'app', clientId, redirectUrl, organizationId: 'org',
+        clientSecret: AuthService.fixedEncryption('secret'),
+      });
+      await expect(service.validateAuthorizationRequest({
+        ...request(), client_id: clientId, redirect_uri,
+      })).rejects.toThrow();
+      await expect(service.createAuthorizationCode('app', 'user', 'org', {
+        ...request(), client_id: clientId, redirect_uri,
+      })).rejects.toThrow();
+    }
     await expect(service.createAuthorizationCode('app', 'user', 'another-org', {
       ...request(), client_id: claude.clientId,
     })).rejects.toThrow('Switch to the workspace');

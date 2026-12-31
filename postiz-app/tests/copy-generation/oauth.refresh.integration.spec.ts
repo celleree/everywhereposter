@@ -2,7 +2,7 @@ jest.mock('bcrypt', () => ({ hashSync: jest.fn(), compareSync: jest.fn() }));
 import { createHash, randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { OAuthRepository } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.repository';
-import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.service';
+import { OAuthService, getMcpResource, CLAUDE_REDIRECT_URI, CLAUDE_CONNECTOR_REDIRECT_URI, GROK_WEB_REDIRECT_URI } from '../../libraries/nestjs-libraries/src/database/prisma/oauth/oauth.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 
 // Only an explicitly selected disposable database; never falls back to DATABASE_URL.
@@ -216,5 +216,69 @@ const database = process.env.OAUTH_TEST_DATABASE_URL;
     const approved = await services[0].getApprovedApps(id);
     expect(approved).toEqual([expect.objectContaining({ id: expect.any(String), oauthApp: { name: 'Refresh test', description: null, picture: null } })]);
     expect(JSON.stringify(approved)).not.toMatch(/clientSecret|accessToken|authorizationCode|refresh|tokenHash/);
+  });
+  it('rotates or revokes one hosted client without affecting the others', async () => {
+    const ensureHosted = async (
+      create: (orgId: string, replace: boolean) => Promise<{ clientId: string; clientSecret: string }>,
+    ) => {
+      try { return await create(id, false); }
+      catch { return await create(id, true); }
+    };
+    const authorizeClient = async (clientId: string, secret: string, redirectUri: string) => {
+      const hostedApp = await repositories[0].getAppByClientId(clientId);
+      const opts = { ...request(), client_id: clientId, redirect_uri: redirectUri };
+      return services[0].exchangeCodeForToken({
+        ...opts, grant_type: 'authorization_code', client_secret: secret, code_verifier: verifier,
+        code: await services[0].createAuthorizationCode(hostedApp!.id, id, id, opts),
+      });
+    };
+    await clients[0].organization.update({ where: { id }, data: { apiKey: 'legacy-test-key' } });
+    const chatgpt = await issue();
+    const claudeCode = await ensureHosted((orgId, replace) => services[0].createClaudeCredential(orgId, replace));
+    const claude = await ensureHosted((orgId, replace) => services[0].createClaudeConnectorCredential(orgId, replace));
+    const grok = await ensureHosted((orgId, replace) => services[0].createGrokCredential(orgId, replace));
+    const tokens = {
+      chatgpt,
+      claudeCode: await authorizeClient(claudeCode.clientId, claudeCode.clientSecret, CLAUDE_REDIRECT_URI),
+      claude: await authorizeClient(claude.clientId, claude.clientSecret, CLAUDE_CONNECTOR_REDIRECT_URI),
+      grok: await authorizeClient(grok.clientId, grok.clientSecret, GROK_WEB_REDIRECT_URI),
+    };
+    const intact = async (skip?: keyof typeof tokens) => {
+      for (const [name, token] of Object.entries(tokens)) {
+        if (name === skip) expect(await authenticate(token.access_token)).toBeNull();
+        else expect(await authenticate(token.access_token)).not.toBeNull();
+      }
+      expect(await services[0].getApp(id)).toMatchObject({ clientId: app.clientId });
+      expect(await services[0].getClaudeApp(id)).toMatchObject({ clientId: claudeCode.clientId });
+      expect(await services[0].getClaudeConnectorApp(id)).toMatchObject({ clientId: claude.clientId });
+      expect(await services[0].getGrokApp(id)).toMatchObject({ clientId: grok.clientId });
+      expect((await clients[0].organization.findUniqueOrThrow({ where: { id } })).apiKey).toBe('legacy-test-key');
+    };
+    await intact();
+    expect((await services[0].rotateSecret(id)).clientSecret).toMatch(/^pcs_/);
+    await intact();
+    const previousClaude = tokens.claude;
+    const replacedClaude = await services[0].createClaudeConnectorCredential(id, true);
+    expect(await authenticate(previousClaude.access_token)).toBeNull();
+    tokens.claude = await authorizeClient(replacedClaude.clientId, replacedClaude.clientSecret, CLAUDE_CONNECTOR_REDIRECT_URI);
+    await intact();
+    await services[0].revokeApp(id, (await authenticate(tokens.claude.access_token))!.id);
+    await intact('claude');
+    tokens.claude = await authorizeClient(replacedClaude.clientId, replacedClaude.clientSecret, CLAUDE_CONNECTOR_REDIRECT_URI);
+    const previousGrok = tokens.grok;
+    const replacedGrok = await services[0].createGrokCredential(id, true);
+    expect(await authenticate(previousGrok.access_token)).toBeNull();
+    tokens.grok = await authorizeClient(replacedGrok.clientId, replacedGrok.clientSecret, GROK_WEB_REDIRECT_URI);
+    await intact();
+    await services[0].revokeApp(id, (await authenticate(tokens.grok.access_token))!.id);
+    await intact('grok');
+    tokens.grok = await authorizeClient(replacedGrok.clientId, replacedGrok.clientSecret, GROK_WEB_REDIRECT_URI);
+    const previousClaudeCode = tokens.claudeCode;
+    const replacedClaudeCode = await services[0].createClaudeCredential(id, true);
+    expect(await authenticate(previousClaudeCode.access_token)).toBeNull();
+    tokens.claudeCode = await authorizeClient(replacedClaudeCode.clientId, replacedClaudeCode.clientSecret, CLAUDE_REDIRECT_URI);
+    await intact();
+    await services[0].revokeApp(id, (await authenticate(tokens.chatgpt.access_token))!.id);
+    await intact('chatgpt');
   });
 });

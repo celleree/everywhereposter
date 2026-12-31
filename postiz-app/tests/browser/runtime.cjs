@@ -136,12 +136,12 @@ function startFrontend() {
 async function warmRoutes() {
   await studio?.ready;
   const deadline = Date.now() + 330_000;
-  for (const route of (claudeMode ? ['/oauth/approve-post', '/settings'] : process.env.EP_TUTORIAL_BROWSER === '1' || tutorialBillingMode ? ['/auth/login', '/launches'] : process.env.EP_TRANSFER_BROWSER === '1' ? ['/auth/login', '/create'] : walletMode ? ['/auth/login', '/billing'] : discovery ? ['/auth/login', '/analytics'] : videoEditor || studio ? ['/auth/login', '/video-editor', '/create'] : ['/auth/login', '/media', '/launches', '/create', '/settings', '/video-editor'])) {
+  for (const route of (claudeMode ? ['/auth', '/auth/login', '/oauth/approve-post', '/settings'] : process.env.EP_TUTORIAL_BROWSER === '1' || tutorialBillingMode ? ['/auth/login', '/launches'] : process.env.EP_TRANSFER_BROWSER === '1' ? ['/auth/login', '/create'] : walletMode ? ['/auth/login', '/billing'] : discovery ? ['/auth/login', '/analytics'] : videoEditor || studio ? ['/auth/login', '/video-editor', '/create'] : ['/auth/login', '/media', '/launches', '/create', '/settings', '/video-editor'])) {
     let loaded = false;
     while (!stopping && !loaded && Date.now() < deadline) {
       try {
         loaded = await new Promise((resolve, reject) => {
-          const req = http.get(origin + route, { headers: route === '/auth/login' ? {} : { cookie: `auth=${token}` } }, response => {
+          const req = http.get(origin + route, { headers: route === '/auth/login' || route === '/auth' ? {} : { cookie: `auth=${token}` } }, response => {
             response.resume();
             response.on('end', () => resolve(response.statusCode === 200));
           });

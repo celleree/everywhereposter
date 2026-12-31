@@ -29,6 +29,20 @@ const fixAcceptHeader = (req: Request) => {
 
 // Mastra attaches the full tool arguments to thrown errors in server logs and
 // MCP replies. Return its typed error result before the SDK wraps the exception.
+const postBatchField = /^(type|date|posts|confirmationId|confirmed|preview|preview\.(type|date|posts)|(posts|preview\.posts)\.\d+|(posts|preview\.posts)\.\d+\.(integrationId|content|mediaIds|settings))$/;
+const namedPostBatchField = (path: (string | number)[]) => {
+  const parts = path.map(String);
+  const settingsAt = parts.lastIndexOf('settings');
+  const field = (settingsAt >= 0 ? parts.slice(0, settingsAt + 1) : parts).join('.');
+  if (postBatchField.test(field)) return field;
+  const parent = field.replace(/\.[^.]+$/, '');
+  return postBatchField.test(parent) ? parent : undefined;
+};
+const invalidPostBatchMessage = (issues: { path: (string | number)[] }[]) => {
+  const field = issues.map((issue) => namedPostBatchField(issue.path)).find(Boolean);
+  return field ? `Invalid post batch input: ${field}` : 'Invalid post batch input';
+};
+
 function protectPostArguments<Input, Output>(tool: Tool<Input, Output>) {
   const execute = tool.execute!;
   tool.execute = async (input, context) => {
@@ -203,8 +217,9 @@ export const startMcp = async (app: INestApplication) => {
       const schema = name === 'prepare_post' ? publishingInput
         : name === 'publish_post' ? publishPostInput
         : name === 'ingest_chatgpt_file' ? chatgptFileInput : undefined;
-      if (schema && !schema.safeParse(args).success) {
-        const text = name === 'ingest_chatgpt_file' ? 'Invalid ChatGPT file input' : 'Invalid post batch input';
+      const parsed = schema?.safeParse(args);
+      if (schema && parsed && !parsed.success) {
+        const text = name === 'ingest_chatgpt_file' ? 'Invalid ChatGPT file input' : invalidPostBatchMessage(parsed.error.issues);
         res.status(200).json({ jsonrpc: '2.0', id: req.body.id ?? null,
           result: { isError: true, content: [{ type: 'text', text }] } });
         return;
