@@ -12,6 +12,14 @@ Update this ledger after each verified deployment and after any rollback. Record
 - Verification result: `<result, including the runtime container and public check>`
 - Rollback reference: `<last known-good full SHA or retained rollback tag>`
 
+## PC Image Release — 2026-12-10
+
+- Release status — Runtime and publishing dispatch verified on PC WSL `EP-Production`. The application and dependencies passed health checks. Public HTTPS served the app, the legacy hostname returned the expected 308, direct loopback port 14007 served the app, and port 32769 continued serving the marked standby notice.
+- Image — Merged [#363](https://github.com/celleree/everywhereposter/pull/363) at `edfb6db2289cd24aa0de7eccf546c0acf381ba1e`. GHCR tag `ghcr.io/celleree/publish-everywhere-postiz:edfb6db2289cd24aa0de7eccf546c0acf381ba1e`. Deployed Docker image ID `sha256:1f6987cd47ca61e33a28b81b3991987d1d2343345c411c346a23673bc8bbfb7a`.
+- Database — The encrypted application backup and isolated restore passed verification. The candidate had zero pending migrations. The existing Facebook publication receipt migration was already recorded.
+- Publishing — The reopen receipt verified the baseline dispatch rates across all 132 Temporal partitions. The review also verified the exact idle worker fallback and both preserved watcher receipts. The isolated rehearsal verified one fake-provider acceptance for each of two original timer runs after reopening. The live receipt establishes dispatch readiness. Individual live deliveries require their own receipts.
+- Rollback reference — The preceding app image from `cef75340cd9548c7d348ad41efe12abe712075a0` was retained. The operator receipts, release reviews, backup verification and isolated rehearsal evidence are archived in the private release record.
+
 ## PC Image Release — 2026-11-22 UTC (authenticated acceptance pending)
 
 - Release status: deployment and runtime verification passed; authenticated onboarding and affected composer behavior remain `DEPLOYED_UNVERIFIED`. No native production video playback, authenticated app action, provider call, publishing, scheduling, payment or charge was performed. Cooked and paid capabilities remain disabled.
