@@ -105,7 +105,7 @@ export function Login() {
                   label="Password"
                   translationKey="label_password"
                   {...form.register('password')}
-                  autoComplete="off"
+                  autoComplete="current-password"
                   type="password"
                   placeholder={t('label_password', 'Password')}
                 />
@@ -120,7 +120,7 @@ export function Login() {
                   </p>
                   <Link
                     href="/auth/activate"
-                    className="text-amber-400 underline hover:font-bold text-sm"
+                    className="text-amber-400 underline hover:font-bold text-sm inline-flex min-h-[44px] items-center"
                   >
                     {t('resend_activation_email', 'Resend Activation Email')}
                   </Link>
@@ -130,7 +130,7 @@ export function Login() {
                 <div className="w-full flex">
                   <Button
                     type="submit"
-                    className="flex-1 rounded-[10px] !h-[52px]"
+                    className="flex-1 rounded-[10px] !h-[52px] !bg-white !text-neutral-900"
                     loading={loading}
                   >
                     {t('sign_in_1', 'Sign in')}
@@ -138,14 +138,17 @@ export function Login() {
                 </div>
                 <p className="mt-4 text-sm">
                   {t('don_t_have_an_account', "Don't Have An Account?")}&nbsp;
-                  <Link href="/auth" className="underline cursor-pointer">
+                  <Link
+                    href="/auth"
+                    className="underline cursor-pointer inline-flex min-h-[44px] items-center"
+                  >
                     {t('sign_up', 'Sign Up')}
                   </Link>
                 </p>
                 <p className="mt-4 text-sm">
                   <Link
                     href="/auth/forgot"
-                    className="underline hover:font-bold cursor-pointer"
+                    className="underline hover:font-bold cursor-pointer inline-flex min-h-[44px] items-center"
                   >
                     {t('forgot_password', 'Forgot password')}
                   </Link>

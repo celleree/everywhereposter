@@ -74,11 +74,9 @@ export function Activate() {
         </h1>
       </div>
       <div className="text-textColor">
-        {t('thank_you_for_registering', 'Thank you for registering!')}
-        <br />
         {t(
-          'please_check_your_email_to_activate_your_account',
-          'Please check your email to activate your account.'
+          'check_your_email_to_activate_your_account',
+          'Check your email for the activation link. If you just registered, it should arrive shortly.'
         )}
       </div>
 
@@ -127,7 +125,9 @@ export function Activate() {
               <Input
                 label={t('label_email', 'Email')}
                 translationKey="label_email"
-                {...form.register('email', { required: true })}
+                {...form.register('email', {
+                  required: t('enter_your_email', 'Enter your email address'),
+                })}
                 type="email"
                 placeholder={t('email_address', 'Email Address')}
               />
@@ -147,7 +147,10 @@ export function Activate() {
         {status !== 'already_activated' && (
           <p className="mt-4 text-sm text-textColor">
             {t('already_activated', 'Already activated?')}&nbsp;
-            <Link href="/auth/login" className="underline cursor-pointer">
+            <Link
+              href="/auth/login"
+              className="underline cursor-pointer inline-flex min-h-[44px] items-center"
+            >
               {t('sign_in', 'Sign In')}
             </Link>
           </p>

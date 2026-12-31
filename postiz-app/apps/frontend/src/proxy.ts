@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.management';
 import { internalFetch } from '@gitroom/helpers/utils/internal.fetch';
+import {
+  resolvePublicAuthAlias,
+  signedOutAppRedirectPath,
+} from '@gitroom/frontend/helpers/auth.public.paths';
 import acceptLanguage from 'accept-language';
 import {
   cookieName,
@@ -120,6 +124,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  const authAlias = resolvePublicAuthAlias(nextUrl.pathname);
+  if (authAlias) {
+    const aliasUrl = new URL(`${authAlias}${nextUrl.search}`, nextUrl.href);
+    return NextResponse.redirect(aliasUrl);
+  }
+
   if (
     nextUrl.pathname.startsWith('/auth/register') &&
     process.env.DISABLE_REGISTRATION === 'true'
@@ -141,7 +151,10 @@ export async function proxy(request: NextRequest) {
             : 'github'
           : findIndex
         ).toUpperCase()}`;
-    const authUrl = new URL(`/auth${url}${additional}`, getFrontendBaseUrl(request));
+    const authUrl = new URL(
+      `${signedOutAppRedirectPath(nextUrl.pathname)}${url}${additional}`,
+      getFrontendBaseUrl(request)
+    );
     if (nextUrl.pathname !== '/') {
       authUrl.searchParams.set('returnUrl', getPublicReturnUrl(request));
     }

@@ -11,8 +11,10 @@ export const GoogleProvider = () => {
     window.location.href = link;
   }, []);
   return (
-    <div
+    <button
+      type="button"
       onClick={gotoLogin}
+      aria-label={t('continue_with_google', 'Continue with Google')}
       className={`cursor-pointer flex-1 bg-white h-[52px] rounded-[10px] flex justify-center items-center text-[#0E0E0E] gap-[10px]`}
     >
       <div>
@@ -21,6 +23,7 @@ export const GoogleProvider = () => {
           viewBox="0 0 48 48"
           width="21px"
           height="21px"
+          aria-hidden="true"
         >
           <path
             fill="#FFC107"
@@ -40,7 +43,7 @@ export const GoogleProvider = () => {
           />
         </svg>
       </div>
-      <div className="block xs:hidden">{t('google', 'Google')}</div>
-    </div>
+      <div>{t('google', 'Google')}</div>
+    </button>
   );
 };
