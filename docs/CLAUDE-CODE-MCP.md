@@ -2,6 +2,20 @@
 
 This is a release candidate, not a claim that the feature is live. It keeps the existing ChatGPT OAuth and legacy API-key connections intact. Claude Code uses a separate workspace OAuth client, with authorization-code PKCE, short-lived access, refresh, and revocable grants. It does not receive an Anthropic credential, an EverywherePoster API key, or social-network tokens.
 
+## Optional Claude plugin
+
+The [EverywherePoster plugin](../plugins/everywhereposter/README.md) adds drafting, account and media selection, previews, and approved submissions. Load it in Claude Code with `claude --plugin-dir ./plugins/everywhereposter` from the repository root. The connected commands use the user-scoped OAuth entry below. The plugin deliberately omits a second server configuration because the client belongs to a workspace and requires a masked secret prompt.
+
+To build the [uploadable ZIP](https://claude.com/docs/plugins/build) from a committed revision, run from the repository root with a clean checkout. Use a new output path.
+
+```sh
+git archive --format=zip --add-file=LICENSE -o ../everywhereposter.zip HEAD:plugins/everywhereposter
+unzip -t ../everywhereposter.zip
+claude plugin validate --strict ./plugins/everywhereposter
+```
+
+Check that all five commands appear with `claude --plugin-dir ../everywhereposter.zip`. Try a draft without a connection. In an isolated test workspace, request a preview with ambiguous account names and check that Claude clarifies the destination. Verify that preview stops at the browser link and that edits require a new review.
+
 ## Connect and use
 
 1. Update Claude Code to a current version. In EverywherePoster, a workspace admin opens **Settings → Claude Code → Set up Claude Code**.
