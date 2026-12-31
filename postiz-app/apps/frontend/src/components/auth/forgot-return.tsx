@@ -73,6 +73,9 @@ export function ForgotReturn({ token }: { token: string }) {
                 type="password"
                 placeholder={t('label_repeat_password', 'Repeat Password')}
               />
+              <p className="text-[12px] text-textColor/80">
+                {t('password_requirement', 'Use at least 8 characters.')}
+              </p>
             </div>
             <div className="text-center mt-6">
               <div className="w-full flex">

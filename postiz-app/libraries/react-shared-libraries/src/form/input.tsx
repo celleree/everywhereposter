@@ -44,6 +44,8 @@ export const Input: FC<
     return form?.formState?.errors?.[props?.name!]?.message! as string;
   }, [form?.formState?.errors?.[props?.name!]?.message, error]);
   const watch = customUpdate ? form?.watch(props.name) : null;
+  const inputId = rest.id || props.name;
+  const errorId = `${inputId}-error`;
   useEffect(() => {
     if (customUpdate) {
       customUpdate();
@@ -52,13 +54,13 @@ export const Input: FC<
   return (
     <div className="flex flex-col gap-[6px]">
       {!!label && (
-        <div className={`text-[14px]`}>
+        <label className={`text-[14px]`} htmlFor={inputId}>
           <TranslatedLabel
             label={label}
             translationKey={translationKey}
             translationParams={translationParams}
           />
-        </div>
+        </label>
       )}
       <div
         className={clsx(
@@ -74,10 +76,15 @@ export const Input: FC<
           )}
           {...(disableForm ? {} : form.register(props.name))}
           {...rest}
+          id={inputId}
+          aria-invalid={err ? true : undefined}
+          aria-describedby={err ? errorId : rest['aria-describedby']}
         />
       </div>
       {!removeError && (
-        <div className="text-red-400 text-[12px]">{err || <>&nbsp;</>}</div>
+        <div id={errorId} className="text-red-400 text-[12px]">
+          {err || <>&nbsp;</>}
+        </div>
       )}
     </div>
   );

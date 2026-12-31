@@ -6,6 +6,11 @@ import Link from 'next/link';
 import { Button } from '@gitroom/react/form/button';
 import { Input } from '@gitroom/react/form/input';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  clearRegisterDraft,
+  loadRegisterDraft,
+  saveRegisterDraft,
+} from '@gitroom/frontend/components/auth/register.draft';
 import { classValidatorResolver } from '@hookform/resolvers/class-validator';
 import { CreateOrgUserDto } from '@gitroom/nestjs-libraries/dtos/auth/create.org.user.dto';
 import { GithubProvider } from '@gitroom/frontend/components/auth/providers/github.provider';
@@ -122,6 +127,27 @@ export function RegisterAfter({
     },
   });
   const fetchData = useFetch();
+  useEffect(() => {
+    const draft = loadRegisterDraft();
+    if (!draft) {
+      return;
+    }
+    if (draft.email) {
+      form.setValue('email', draft.email);
+    }
+    if (draft.company) {
+      form.setValue('company', draft.company);
+    }
+  }, [form]);
+  useEffect(() => {
+    const subscription = form.watch((values) => {
+      saveRegisterDraft({
+        email: values.email || '',
+        company: values.company || '',
+      });
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
   const onSubmit: SubmitHandler<Inputs> = async (data) => {
     setLoading(true);
     await fetchData('/auth/register', {
@@ -134,6 +160,7 @@ export function RegisterAfter({
       .then(async (response) => {
         setLoading(false);
         if (response.status === 200) {
+          clearRegisterDraft();
           fireEvents('register');
           return track(TrackEnum.CompleteRegistration).then(() => {
             if (response.headers.get('activate') === 'true') {
@@ -209,20 +236,35 @@ export function RegisterAfter({
                       label="Password"
                       translationKey="label_password"
                       {...form.register('password')}
-                      autoComplete="off"
+                      autoComplete="new-password"
                       type="password"
                       placeholder={t('label_password', 'Password')}
                     />
+                    <p className="text-[12px] text-textColor/80 -mt-[6px]">
+                      {t(
+                        'password_requirement',
+                        'Use at least 8 characters.'
+                      )}
+                    </p>
                   </>
                 )}
                 <Input
                   label="Company"
                   translationKey="label_company"
                   {...form.register('company')}
-                  autoComplete="off"
+                  autoComplete="organization"
                   type="text"
-                  placeholder={t('label_company', 'Company')}
+                  placeholder={t(
+                    'company_placeholder',
+                    'Company or your name'
+                  )}
                 />
+                <p className="text-[12px] text-textColor/80 -mt-[6px]">
+                  {t(
+                    'company_requirement',
+                    'Use at least 3 characters. Individual creators can enter their own name.'
+                  )}
+                </p>
               </div>
               <div className={clsx('text-[12px]')}>
                 {t(
@@ -232,8 +274,9 @@ export function RegisterAfter({
                 &nbsp;
                 <a
                   href={termsHref}
-                  className="underline hover:font-bold"
-                  rel="nofollow"
+                  className="underline hover:font-bold inline-flex min-h-[44px] items-center"
+                  rel="nofollow noopener noreferrer"
+                  target="_blank"
                 >
                   {t('terms_of_service', 'Terms of Service')}
                 </a>
@@ -241,8 +284,9 @@ export function RegisterAfter({
                 {t('and', 'and')}&nbsp;
                 <a
                   href={privacyHref}
-                  rel="nofollow"
-                  className="underline hover:font-bold"
+                  rel="nofollow noopener noreferrer"
+                  target="_blank"
+                  className="underline hover:font-bold inline-flex min-h-[44px] items-center"
                 >
                   {t('privacy_policy', 'Privacy Policy')}
                 </a>
@@ -267,7 +311,7 @@ export function RegisterAfter({
                   &nbsp;
                   <Link
                     href="/auth/login"
-                    className="underline  cursor-pointer"
+                    className="underline cursor-pointer inline-flex min-h-[44px] items-center"
                   >
                     {t('sign_in', 'Sign In')}
                   </Link>

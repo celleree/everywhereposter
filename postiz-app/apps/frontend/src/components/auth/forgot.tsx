@@ -65,7 +65,10 @@ export function Forgot() {
                   </Button>
                 </div>
                 <p className="mt-4 text-sm">
-                  <Link href="/auth/login" className="underline cursor-pointer">
+                  <Link
+                    href="/auth/login"
+                    className="underline cursor-pointer inline-flex min-h-[44px] items-center"
+                  >
                     {t('go_back_to_login', 'Go back to login')}
                   </Link>
                 </p>
@@ -80,7 +83,10 @@ export function Forgot() {
                 )}
               </div>
               <p className="mt-4 text-sm">
-                <Link href="/auth/login" className="underline cursor-pointer">
+                <Link
+                  href="/auth/login"
+                  className="underline cursor-pointer inline-flex min-h-[44px] items-center"
+                >
                   {t('go_back_to_login', 'Go back to login')}
                 </Link>
               </p>

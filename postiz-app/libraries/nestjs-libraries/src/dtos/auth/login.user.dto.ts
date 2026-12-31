@@ -11,7 +11,7 @@ export class LoginUserDto {
   @IsString()
   @IsDefined()
   @ValidateIf((o) => !o.providerToken)
-  @MinLength(3)
+  @MinLength(3, { message: 'Password must be at least 3 characters' })
   password: string;
 
   @IsString()
@@ -23,7 +23,7 @@ export class LoginUserDto {
   @ValidateIf((o) => !o.password)
   providerToken: string;
 
-  @IsEmail()
+  @IsEmail({}, { message: 'Enter a valid email address' })
   @IsDefined()
   email: string;
 
