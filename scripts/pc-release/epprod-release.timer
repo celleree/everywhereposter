@@ -1,0 +1,8 @@
+[Unit]
+Description=Inspect the local release mailbox inside the running guest
+
+[Timer]
+OnActiveSec=10s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Persistent=false
