@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -117,12 +117,14 @@ jobs:
             --state "$RUNNER_TEMP/release-preflight-state.json"
 
       - name: Record allowlisted readiness receipt
+        shell: bash
         run: |
+          set -euo pipefail
           {
             echo 'Published-image migration preflight passed. No production connection or change.'
             cat "$RUNNER_TEMP/release-preflight-receipt.json"
-            (cd "$RUNNER_TEMP" && sha256sum release-preflight-receipt.json)
           } >> "$GITHUB_STEP_SUMMARY"
+          (cd "$RUNNER_TEMP" && sha256sum release-preflight-receipt.json) | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the reviewed release input
         uses: actions/upload-artifact@v4
