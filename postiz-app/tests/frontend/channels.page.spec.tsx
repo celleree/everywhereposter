@@ -2,13 +2,19 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ModalManagerInner } from '../../apps/frontend/src/components/layout/new-modal';
 import { SWRConfig } from 'swr';
+import { CustomerModal } from '../../apps/frontend/src/components/launches/customer.modal';
 import { ChannelsComponent } from '../../apps/frontend/src/components/channels/channels.component';
 import { ContinueProvider } from '../../apps/frontend/src/components/layout/continue.provider';
 
+jest.mock('@mantine/core', () => ({
+  Autocomplete: ({ label, value, onChange }: any) => (
+    <input aria-label={label} value={value} onChange={e => onChange(e.target.value)} />
+  ),
+}));
 jest.mock('react-hotkeys-hook', () => ({ useHotkeys: jest.fn() }));
 
 const mockFetch = jest.fn();
-const mockUser = { totalChannels: 2, unlimitedChannels: false };
+const mockUser = { orgId: 'workspace', totalChannels: 2, unlimitedChannels: false };
 function mockNavigate(url: string, replace = false) {
   if (replace) window.history.replaceState(null, '', url);
   else window.history.pushState(null, '', url);
@@ -71,7 +77,7 @@ it('shows an empty state and a way to connect the first account', async () => {
 });
 it('lists all account states and retains enable/disable management', async () => {
   mockFetch.mockResolvedValueOnce(channelList([
-    { id: 'live', name: 'Live', identifier: 'facebook', internalId: 'provider-live' },
+    { id: 'live', name: 'Live', customer: { name: 'Personal' }, identifier: 'facebook', internalId: 'provider-live' },
     { id: 'off', name: 'Off', identifier: 'x', internalId: 'provider-off', disabled: true },
     { id: 'stale', name: 'Stale', identifier: 'instagram', internalId: 'provider-stale', refreshNeeded: true },
     { id: 'setup', name: 'Setup', identifier: 'youtube', internalId: 'provider-setup', inBetweenSteps: true },
@@ -79,6 +85,7 @@ it('lists all account states and retains enable/disable management', async () =>
   mockFetch.mockResolvedValue({ ok: false });
   renderChannels();
   expect(await screen.findAllByRole('listitem')).toHaveLength(4);
+  expect(screen.getByText('Personal')).toBeTruthy();
   expect(screen.getByText('Reconnect required')).toBeTruthy();
   expect(screen.getByText('Setup incomplete')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Finish setup' })).toBeTruthy();
@@ -186,4 +193,37 @@ it('keeps a reopened dialog active when an earlier save for the same account fin
   await act(async () => finishSave());
   expect(screen.getByRole('dialog', { name: 'Configure Channel' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+});
+
+it('retains a failed brand assignment for retry and only closes on success', async () => {
+  const onClose = jest.fn();
+  mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] })
+    .mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true })
+    .mockResolvedValue({ ok: true, json: async () => [{ name: 'Labs' }] });
+  render(<CustomerModal integration={{ id: 'channel', name: 'Dev' }} onClose={onClose} />);
+  const save = screen.getByRole('button', { name: 'Save' });
+  const field = screen.getByLabelText('Brand name') as HTMLInputElement;
+  fireEvent.change(field, { target: { value: '  ' } });
+  expect(save.hasAttribute('disabled')).toBe(true);
+  fireEvent.change(field, { target: { value: ' Labs ' } });
+  fireEvent.click(save);
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(field.value).toBe(' Labs ');
+  await act(async () => { fireEvent.click(save); });
+  expect(mockFetch).toHaveBeenCalledWith('/integrations/channel/customer-name', {
+    method: 'PUT', body: JSON.stringify({ name: 'Labs' }),
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('removes a channel from its brand without changing the connection', async () => {
+  const onClose = jest.fn();
+  mockFetch.mockResolvedValue({ ok: true, json: async () => [] });
+  render(<CustomerModal integration={{ id: 'channel', name: 'Dev', customer: { name: 'Labs' } }} onClose={onClose} />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove from brand' })); });
+  expect(mockFetch).toHaveBeenCalledWith('/integrations/channel/customer-name', {
+    method: 'PUT', body: JSON.stringify({ name: '' }),
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

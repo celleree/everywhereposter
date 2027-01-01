@@ -353,6 +353,42 @@ describe('guided composer destinations step', () => {
     ).toEqual({});
   });
 
+  it('adds a brand across networks without replacing other selections or settings', () => {
+    const customer = availableIntegrations[0].customer;
+    const personal = { id: 'personal', name: 'Personal' };
+    const accounts = [
+      ...availableIntegrations,
+      { ...availableIntegrations[1], id: 'company', customer },
+      { ...availableIntegrations[0], id: 'me', name: 'Personal Instagram', customer: personal },
+      ...unavailableIntegrations.map((i) => ({ ...i, customer })),
+    ];
+    const store = useLaunchStore.getState();
+    store.setAllIntegrations(accounts);
+    store.addOrRemoveSelectedIntegration(accounts[3], { post_type: 'reel' });
+    renderDestinations();
+
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    click('Brand');
+    expect(screen.getByRole('heading', { name: 'No brand assigned' })).toBeTruthy();
+    expect(screen.getByText('1 of 4 accounts selected')).toBeTruthy();
+    expect(screen.getAllByText('Instagram ·')).toHaveLength(2);
+    click('Add 2 accounts for Creator Team');
+    expect(screen.getByText('3 of 4 accounts selected')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'All selected for Creator Team' })
+      .hasAttribute('disabled')).toBe(true);
+    click('Platform');
+    expect(useLaunchStore.getState().selectedIntegrations).toMatchObject([
+      { integration: { id: 'me' }, settings: { post_type: 'reel' } },
+      { integration: { id: 'instagram-account' } },
+      { integration: { id: 'company' } },
+    ]);
+    click('Deselect Founder Instagram on Instagram');
+    click('Brand');
+    click('Add 1 account for Creator Team');
+    expect(screen.getByText('3 of 4 accounts selected')).toBeTruthy();
+    expect(useLaunchStore.getState().selectedIntegrations).toHaveLength(3);
+  });
+
   it('groups usable accounts and excludes disabled, intermediary, and reconnect-required accounts', () => {
     renderDestinations();
 
@@ -473,6 +509,7 @@ describe('guided composer destinations step', () => {
       </GuidedComposerShell>
     );
 
+    expect(screen.getByRole('button', { name: 'Brand' }).hasAttribute('disabled')).toBe(true);
     expect(
       screen
         .getByRole('button', { name: 'Select all' })
